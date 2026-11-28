@@ -1,0 +1,5 @@
+tests/out/
+bench/work/
+*.pdf
+examples/*.png
+__pycache__/

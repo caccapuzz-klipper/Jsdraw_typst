@@ -1,0 +1,11 @@
+[package]
+name = "jsdraw"
+version = "0.1.0"
+compiler = "0.15.0"
+entrypoint = "lib.typ"
+authors = ["Marco Vicari"]
+license = "MIT"
+description = "Write figures in JavaScript inside Typst; render them with CeTZ or SVG, with native Typst labels."
+keywords = ["javascript", "quickjs", "drawing", "cetz", "svg", "figure"]
+categories = ["visualization"]
+exclude = ["wasm/*", "tests/*", "bench/*", "examples/*"]
