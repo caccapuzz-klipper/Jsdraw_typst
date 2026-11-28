@@ -58,8 +58,17 @@
 }
 
 /// Draw all labels with CeTZ `content` (shared by both backends so they match exactly).
-#let draw-labels(cetz, labels, scope) = {
-  for l in labels {
-    cetz.draw.content((l.at(1), l.at(2)), label-body(l, scope), anchor: l.at(3), angle: l.at(6) * 1deg)
+/// `keep` (array of bool, optional): labels marked false are hidden but keep their place.
+#let draw-labels(cetz, labels, scope, keep: none) = {
+  for (i, l) in labels.enumerate() {
+    let c = cetz.draw.content((l.at(1), l.at(2)), label-body(l, scope), anchor: l.at(3), angle: l.at(6) * 1deg)
+    if keep == none or keep.at(i) { c } else { cetz.draw.hide(c, bounds: true) }
   }
+}
+
+/// Which commands and labels to keep visible in pick mode: those drawn by a line of the figure
+/// code in `pick.from ..= pick.to` (needs a figure evaluated with source lines).
+#let pick-keep(fig, pick) = {
+  let inside(n) = n >= pick.at("from", default: 0) and n <= pick.at("to", default: 1e9)
+  (cmds: fig.lines.map(inside), labels: fig.label_lines.map(inside))
 }

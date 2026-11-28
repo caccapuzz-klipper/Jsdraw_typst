@@ -1,6 +1,6 @@
 // jsdraw — figures written in JavaScript, rendered by CeTZ or SVG, with native Typst labels.
 #import "src/engine.typ": run-js, code-text
-#import "src/common.typ": to-js
+#import "src/common.typ": to-js, pick-keep
 #import "src/backend-cetz.typ": render-cetz
 #import "src/backend-svg.typ": render-svg, geometry-svg
 
@@ -8,9 +8,13 @@
 
 /// Run figure code and return the decoded figure (styles, commands, labels, bbox).
 /// Useful for debugging and tests.
-#let jsdraw-eval(code, data: none, seed: 1, max-steps: 5000, memory-mb: 512) = {
-  run-js(code, data: to-js(data), prelude: _shim,
-    opts: (seed: seed, max_steps: max-steps, memory_mb: memory-mb))
+/// - lines (none, "outer", "inner"): also return `lines` / `label_lines`, the line of the figure
+///   code that drew each command / label ("outer": the outermost call, "inner": the innermost).
+#let jsdraw-eval(code, data: none, seed: 1, max-steps: 5000, memory-mb: 512, lines: none) = {
+  assert(lines in (none, "outer", "inner"), message: "jsdraw: `lines` must be none, \"outer\" or \"inner\", got " + repr(lines))
+  let opts = (seed: seed, max_steps: max-steps, memory_mb: memory-mb)
+  if lines != none { opts.insert("lines", lines) }
+  run-js(code, data: to-js(data), prelude: _shim, opts: opts)
 }
 
 /// Draw a figure written in JavaScript.
@@ -23,6 +27,8 @@
 /// - scope (dictionary): extra names available when evaluating labels.
 /// - threshold (int): primitive count above which "auto" uses SVG.
 /// - debug (bool): show console.log output and statistics under the figure.
+/// - pick (none, dictionary): for editors (click → code). `(from: a, to: b, depth: "outer")` draws
+///   with CeTZ and hides (keeping their place) everything not drawn by lines `a..=b` of the code.
 #let jsdraw(
   code,
   data: none,
@@ -34,10 +40,16 @@
   max-steps: 5000,
   memory-mb: 512,
   debug: false,
+  pick: none,
 ) = {
   assert(render in ("auto", "cetz", "svg"), message: "jsdraw: `render` must be \"auto\", \"cetz\" or \"svg\", got " + repr(render))
   assert(type(unit) == length, message: "jsdraw: `unit` must be a length like 1cm, got " + repr(unit))
-  let fig = jsdraw-eval(code, data: data, seed: seed, max-steps: max-steps, memory-mb: memory-mb)
+  assert(pick == none or type(pick) == dictionary, message: "jsdraw: `pick` must be none or a dictionary like (from: 1, to: 10), got " + repr(pick))
+  let fig = jsdraw-eval(code, data: data, seed: seed, max-steps: max-steps, memory-mb: memory-mb,
+    lines: if pick == none { none } else { pick.at("depth", default: "outer") })
+  if pick != none {
+    return render-cetz(fig, unit: unit, scope: scope, keep: pick-keep(fig, pick))
+  }
   let render = sys.inputs.at("jsdraw-render", default: render)
   assert(render in ("auto", "cetz", "svg"), message: "jsdraw: invalid --input jsdraw-render=" + render)
   let backend = if render == "auto" { if fig.cmds.len() > threshold { "svg" } else { "cetz" } } else { render }

@@ -7,7 +7,7 @@ L'idea: far scrivere le figure a un'IA in JS, dove è molto più affidabile che 
 la tipografia. [`AI_GUIDE.md`](AI_GUIDE.md) è la specifica da incollare nel prompt.
 
 ````typ
-#import "@local/jsdraw:0.1.0": jsdraw
+#import "@local/jsdraw:0.2.0": jsdraw
 
 #jsdraw(unit: 2cm, ```js
 circle(0, 0, 1, { width: 1 });
@@ -40,12 +40,12 @@ Da PowerShell, nella cartella del progetto:
 powershell -ExecutionPolicy Bypass -File install-local.ps1
 ```
 
-Copia il pacchetto in `%APPDATA%\typst\packages\local\jsdraw\0.1.0` (la cartella dei pacchetti locali di
+Copia il pacchetto in `%APPDATA%\typst\packages\local\jsdraw\0.2.0` (la cartella dei pacchetti locali di
 Typst su Windows; su Linux è `~/.local/share/typst/packages/local`, su macOS
 `~/Library/Application Support/typst/packages/local`). Poi in qualsiasi documento:
 
 ```typ
-#import "@local/jsdraw:0.1.0": jsdraw, jsdraw-show
+#import "@local/jsdraw:0.2.0": jsdraw, jsdraw-show
 ```
 
 Con `-PackagePath <cartella>` lo script installa altrove; in quel caso si compila con
@@ -102,8 +102,15 @@ Accetta le stesse opzioni di `jsdraw` (tranne `code`). I blocchi raw usano un fo
 
 ### Funzioni di più basso livello
 
-- `jsdraw-eval(code, data:, seed:, max-steps:, memory-mb:)` → la figura decodificata
+- `jsdraw-eval(code, data:, seed:, max-steps:, memory-mb:, lines:)` → la figura decodificata
   (`styles`, `cmds`, `labels`, `bbox`, `count`, `logs`) senza disegnarla. Utile per test e debug.
+  Con `lines: "outer"` (o `"inner"`) restituisce anche `lines` e `label_lines`: per ogni comando ed
+  etichetta, la riga del codice della figura che l'ha disegnato («outer»: la chiamata più esterna,
+  per esempio quella di una funzione d'aiuto; «inner»: la riga dentro la funzione).
+- `jsdraw(..., pick: (from: a, to: b, depth: "outer"))` → per gli editor (clic su una forma → riga
+  del codice): disegna con CeTZ e nasconde, tenendo il loro posto, le forme e le etichette non
+  disegnate dalle righe `a..=b`. La figura ha sempre la stessa misura, quindi un editor può trovare
+  la riga di una forma dimezzando l'intervallo. Senza `pick` non cambia niente.
 - `run-js(code, data:, prelude:, opts:)` → esegue JS qualsiasi e restituisce il valore dell'ultima
   espressione convertito in valori Typst (motore puro, senza shim di disegno).
 

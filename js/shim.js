@@ -326,7 +326,26 @@
 
   // ---------------------------------------------------------------- output
   const cmds = [], labels = [], logs = [];
-  function emit(cmd) { cmds.push(cmd); return cmd; }
+  // Source lines (opt-in, for editors that jump from a shape to its code): for every command and
+  // label, the line of figure.js that drew it. "outer" = the outermost call in the figure code
+  // (e.g. the call of a helper function), "inner" = the innermost one (inside the helper).
+  const LINES = OPTS.lines === "outer" || OPTS.lines === "inner" ? OPTS.lines : null;
+  const cmdLines = [], labelLines = [];
+  function srcLine() {
+    const st = String(new Error().stack || "");
+    let first = 0, last = 0, i = 0;
+    for (;;) {
+      i = st.indexOf("figure.js:", i);
+      if (i < 0) break;
+      i += 10;
+      let j = i, n = 0;
+      while (j < st.length) { const c = st.charCodeAt(j); if (c < 48 || c > 57) break; n = n * 10 + (c - 48); j++; }
+      if (j > i) { if (!first) first = n; last = n; }
+      i = j;
+    }
+    return LINES === "inner" ? first : last;
+  }
+  function emit(cmd) { cmds.push(cmd); if (LINES) cmdLines.push(srcLine()); return cmd; }
   let baseStyleIdx = -1; // cached style index of state.style (reset when the style state changes)
   function currentStyle(fn, o, extra) {
     for (const k in o) return styleRef(checkStyle(fn, o, state.style, extra));
@@ -535,6 +554,7 @@
     const angle = o.angle === undefined ? 0 : num("label", "angle", o.angle);
     const p = tx(x, y);
     labels.push([text, R(p[0]), R(p[1]), ANCHORS[an], size, colorHex(col, 1), R(angle)]);
+    if (LINES) labelLines.push(srcLine());
   };
 
   // ---------------------------------------------------------------- state API
@@ -623,16 +643,20 @@
 
   // ---------------------------------------------------------------- finish
   G.__jsdraw_finish = function () {
-    const out = [];
-    for (const c of cmds) {
+    const out = [], outLines = [];
+    for (let k = 0; k < cmds.length; k++) {
+      const c = cmds[k];
       if (c[0] === "P") {
         c[2] = c[2].filter((sb) => sb.length > 3);
         if (c[2].length === 0) continue;
       }
       out.push(c);
+      if (LINES) outLines.push(cmdLines[k]);
     }
     const has = bx0 <= bx1;
-    return { v: 2, styles: styleTable, cmds: out, labels, bbox: has ? [R(bx0), R(by0), R(bx1), R(by1)] : null,
+    const res = { v: 2, styles: styleTable, cmds: out, labels, bbox: has ? [R(bx0), R(by0), R(bx1), R(by1)] : null,
       count: out.length + labels.length, logs };
+    if (LINES) { res.lines = outLines; res.label_lines = labelLines; }
+    return res;
   };
 })(globalThis);

@@ -36,15 +36,17 @@
   }
 }
 
-#let render-cetz(fig, unit: 1cm, scope: (:)) = {
+/// `keep` (optional, pick mode): (cmds: (bool, ..), labels: (bool, ..)); hidden elements keep their
+/// bounds, so the figure has exactly the same size and position.
+#let render-cetz(fig, unit: 1cm, scope: (:), keep: none) = {
   let label-scope = scope
   let styles = fig.styles.map(s => (stroke: stroke-of(s), fill: fill-of(s), fill-rule: _rule.at(s.rule)))
   cetz.canvas(length: unit, {
     import cetz.draw: *
-    for c in fig.cmds {
+    for (ci, c) in fig.cmds.enumerate() {
       let k = c.at(0)
       let st = styles.at(c.at(1))
-      if k == "L" {
+      let el = if k == "L" {
         line(.._pairs(c.slice(3)), close: c.at(2) == 1, stroke: st.stroke, fill: st.fill, fill-rule: st.fill-rule)
       } else if k == "R" {
         rect((c.at(2), c.at(3)), (c.at(4), c.at(5)), stroke: st.stroke, fill: st.fill)
@@ -66,8 +68,9 @@
       } else {
         panic("jsdraw: unknown command type " + repr(k))
       }
+      if keep == none or keep.cmds.at(ci) { el } else { hide(el, bounds: true) }
     }
     // Labels are always drawn above the geometry (same as the SVG backend).
-    draw-labels(cetz, fig.labels, label-scope)
+    draw-labels(cetz, fig.labels, label-scope, keep: if keep == none { none } else { keep.labels })
   })
 }
