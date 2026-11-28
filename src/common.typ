@@ -72,3 +72,12 @@
   let inside(n) = n >= pick.at("from", default: 0) and n <= pick.at("to", default: 1e9)
   (cmds: fig.lines.map(inside), labels: fig.label_lines.map(inside))
 }
+
+/// Invisible marker for editors (click on the figure → line of code): a `metadata` placed exactly
+/// on the figure point (bbox.x0, bbox.y0), carrying the code and the inputs needed to evaluate the
+/// figure again with source lines. No size, no ink: the figure is unchanged.
+#let draw-marker(cetz, fig, marker) = {
+  if marker != none and fig.bbox != none {
+    cetz.draw.content((fig.bbox.at(0), fig.bbox.at(1)), marker, anchor: "center", padding: 0)
+  }
+}

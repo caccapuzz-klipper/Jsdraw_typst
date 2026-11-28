@@ -7,7 +7,7 @@
 // through the very same `content` call as in the CeTZ backend. Strokes may overflow the bounding
 // box (as in CeTZ), so the SVG has a margin and the image is shifted back by it.
 #import "@preview/cetz:0.5.3"
-#import "common.typ": draw-labels, gradient-of
+#import "common.typ": draw-labels, gradient-of, draw-marker
 
 #let _n(v) = str(calc.round(v, digits: 3)).replace("\u{2212}", "-")  // Typst prints U+2212 for negatives
 
@@ -268,7 +268,7 @@
   (svg: parts.join("\n"), margin: m, width: W, height: H)
 }
 
-#let render-svg(fig, unit: 1cm, scope: (:)) = context {
+#let render-svg(fig, unit: 1cm, scope: (:), marker: none) = context {
   let label-scope = scope
   let u = unit.to-absolute().pt()
   let geo = if fig.bbox != none and fig.cmds.len() > 0 { geometry-svg(fig, u) }
@@ -280,5 +280,6 @@
       content((bx0, by1), (bx1, by0), place(top + left, dx: -geo.margin * 1pt, dy: -geo.margin * 1pt, img))
     }
     draw-labels(cetz, fig.labels, label-scope)
+    draw-marker(cetz, fig, marker)
   })
 }

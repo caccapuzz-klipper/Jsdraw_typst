@@ -1,7 +1,7 @@
 // CeTZ backend: every jsdraw command becomes the equivalent CeTZ primitive.
 // Command format: see js/shim.js (flat arrays, world coordinates).
 #import "@preview/cetz:0.5.3"
-#import "common.typ": stroke-of, fill-of, draw-labels
+#import "common.typ": stroke-of, fill-of, draw-labels, draw-marker
 
 #let _arc-mode = (open: "OPEN", pie: "PIE", chord: "CLOSE")
 #let _rule = (nonzero: "non-zero", evenodd: "even-odd")
@@ -38,7 +38,7 @@
 
 /// `keep` (optional, pick mode): (cmds: (bool, ..), labels: (bool, ..)); hidden elements keep their
 /// bounds, so the figure has exactly the same size and position.
-#let render-cetz(fig, unit: 1cm, scope: (:), keep: none) = {
+#let render-cetz(fig, unit: 1cm, scope: (:), keep: none, marker: none) = {
   let label-scope = scope
   let styles = fig.styles.map(s => (stroke: stroke-of(s), fill: fill-of(s), fill-rule: _rule.at(s.rule)))
   cetz.canvas(length: unit, {
@@ -72,5 +72,6 @@
     }
     // Labels are always drawn above the geometry (same as the SVG backend).
     draw-labels(cetz, fig.labels, label-scope, keep: if keep == none { none } else { keep.labels })
+    draw-marker(cetz, fig, marker)
   })
 }

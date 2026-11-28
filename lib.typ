@@ -53,9 +53,17 @@
   let render = sys.inputs.at("jsdraw-render", default: render)
   assert(render in ("auto", "cetz", "svg"), message: "jsdraw: invalid --input jsdraw-render=" + render)
   let backend = if render == "auto" { if fig.cmds.len() > threshold { "svg" } else { "cetz" } } else { render }
+  // invisible marker for editors (LocalTypst: click on a shape → its line of code);
+  // `--input jsdraw-marker=0` turns it off
+  let marker = if sys.inputs.at("jsdraw-marker", default: "1") == "0" { none } else {
+    context metadata((
+      jsdraw: "0.2.0", code: code, src: code-text(code), data: to-js(data), seed: seed,
+      max-steps: max-steps, memory-mb: memory-mb, unit-pt: unit.to-absolute().pt(), bbox: fig.bbox,
+    ))
+  }
   let out = if fig.cmds.len() == 0 and fig.labels.len() == 0 { box() }
-    else if backend == "svg" { render-svg(fig, unit: unit, scope: scope) }
-    else { render-cetz(fig, unit: unit, scope: scope) }
+    else if backend == "svg" { render-svg(fig, unit: unit, scope: scope, marker: marker) }
+    else { render-cetz(fig, unit: unit, scope: scope, marker: marker) }
   if debug {
     block({
       out

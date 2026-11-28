@@ -111,6 +111,11 @@ Accetta le stesse opzioni di `jsdraw` (tranne `code`). I blocchi raw usano un fo
   del codice): disegna con CeTZ e nasconde, tenendo il loro posto, le forme e le etichette non
   disegnate dalle righe `a..=b`. La figura ha sempre la stessa misura, quindi un editor può trovare
   la riga di una forma dimezzando l'intervallo. Senza `pick` non cambia niente.
+- Segnaposto per gli editor: ogni figura con geometria contiene un `metadata` invisibile, posto
+  esattamente sul punto `(bbox.x0, bbox.y0)`, con `jsdraw`, `code`, `src`, `data`, `seed`,
+  `max-steps`, `memory-mb`, `unit-pt` e `bbox`. Un editor (LocalTypst) lo usa per passare dal clic
+  su una forma alla sua riga di codice senza ricompilare il documento. Non cambia nulla del disegno;
+  `--input jsdraw-marker=0` lo toglie.
 - `run-js(code, data:, prelude:, opts:)` → esegue JS qualsiasi e restituisce il valore dell'ultima
   espressione convertito in valori Typst (motore puro, senza shim di disegno).
 
