@@ -23,3 +23,10 @@ const samples = ["$theta_1$", "$x^2 + y^2 = r^2$", "$sqrt(2)/2$", "$(2pi)/3$", "
   "*bold*", "_italic_", "A#sub[1]", "costa 5 \\$"];
 samples.forEach((s, i) => label(s, (i % 5) * 3, -Math.floor(i / 5), { anchor: "west" }));
 ```)
+
+// Gradient snippets of AI_GUIDE.md / README.md.
+#jsdraw(unit: 1cm, ```js
+rect(0, 0, 4, 1, { fill: linearGradient(["#7c4732", "#f0bfa6", "#693926"]) });
+circle(6, 0.5, 1, { fill: radialGradient(["white", "navy"], { center: [0.3, 0.7] }) });
+rect(8, 0, 3, 1, { fill: linearGradient([["red", 0], ["white", 0.3], ["blue", 1]], { angle: -90 }) });
+```)

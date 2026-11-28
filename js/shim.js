@@ -22,6 +22,7 @@
 "use strict";
 (function (G) {
   const OPTS = G.__jsdraw_opts || {};
+  const API = {};   // everything exported to the figure code (copied to globalThis at the end)
 
   // ---------------------------------------------------------------- errors
   function fail(fn, msg) { throw new TypeError(fn + ": " + msg); }
@@ -176,6 +177,56 @@
     return "#" + hex2(rgba[0]) + hex2(rgba[1]) + hex2(rgba[2]) + hex2(a * 255);
   }
 
+  // ---------------------------------------------------------------- gradients
+  // A gradient is an opaque, frozen object made by linearGradient()/radialGradient(); it can be used
+  // wherever a color is accepted for `fill` or `stroke`. Positions are relative to the bounding box of
+  // the shape (0..1, y up), like Typst gradients on shapes.
+  const GRAD = "__jsdrawGradient";
+  function gradStops(fn, stops) {
+    if (!Array.isArray(stops) || stops.length < 2)
+      fail(fn, "expected an array of at least 2 colors, e.g. [\"red\", \"blue\"] or [[\"red\", 0], [\"blue\", 1]], got " + show(stops));
+    const isPair = (v) => Array.isArray(v) && v.length === 2 && typeof v[1] === "number";
+    const pairs = stops.every(isPair);
+    if (!pairs && stops.some(isPair)) fail(fn, "give either only colors or only [color, offset] pairs, not a mix");
+    const out = stops.map((st, i) => {
+      const c = parseColor(fn, "stops[" + i + "]", pairs ? st[0] : st);
+      if (!c) fail(fn, "stops[" + i + "] must be a color, got " + show(pairs ? st[0] : st));
+      const t = pairs ? st[1] : i / (stops.length - 1);
+      if (!isFinite(t) || t < 0 || t > 1) fail(fn, "stop offsets must be between 0 and 1, got " + show(t));
+      return [c, t];
+    });
+    for (let i = 1; i < out.length; i++)
+      if (out[i][1] < out[i - 1][1]) fail(fn, "stop offsets must be increasing, got " + out[i - 1][1] + " then " + out[i][1]);
+    return out;
+  }
+  API.linearGradient = function linearGradient(stops, o) {
+    o = optsObj("linearGradient", o);
+    for (const k in o) if (k !== "angle") fail("linearGradient", "unknown option " + show(k) + "; valid options: angle");
+    const angle = o.angle === undefined ? 0 : num("linearGradient", "angle", o.angle);
+    return Object.freeze({ [GRAD]: true, type: "linear", stops: gradStops("linearGradient", stops), angle });
+  };
+  API.radialGradient = function radialGradient(stops, o) {
+    o = optsObj("radialGradient", o);
+    for (const k in o) if (k !== "center" && k !== "radius") fail("radialGradient", "unknown option " + show(k) + "; valid options: center, radius");
+    const c = o.center === undefined ? [0.5, 0.5] : point("radialGradient", "center", o.center);
+    const rad = o.radius === undefined ? 0.5 : pos("radialGradient", "radius", o.radius);
+    if (rad === 0) fail("radialGradient", "radius must be > 0");
+    return Object.freeze({ [GRAD]: true, type: "radial", stops: gradStops("radialGradient", stops), cx: c[0], cy: c[1], r: rad });
+  };
+  function parsePaint(fn, name, v) {
+    if (v !== null && typeof v === "object" && v[GRAD] === true) return v;
+    return parseColor(fn, name, v);
+  }
+  // Output form: "#rrggbbaa" | null | { type: "linear", stops: [["#rrggbbaa", t]..], angle }
+  //                                   | { type: "radial", stops, cx, cy, r }
+  function paintOut(p, opacity) {
+    if (!p) return null;
+    if (p[GRAD] !== true) return colorHex(p, opacity);
+    const stops = p.stops.map(([c, t]) => [colorHexRaw(c, opacity) || "#" + hex2(c[0]) + hex2(c[1]) + hex2(c[2]) + "00", R(t)]);
+    return p.type === "linear" ? { type: "linear", stops, angle: R(p.angle) }
+      : { type: "radial", stops, cx: R(p.cx), cy: R(p.cy), r: R(p.r) };
+  }
+
   // ---------------------------------------------------------------- style
   const DASHES = ["solid", "dotted", "densely-dotted", "loosely-dotted", "dashed", "densely-dashed",
     "loosely-dashed", "dash-dotted", "densely-dash-dotted", "loosely-dash-dotted"];
@@ -187,8 +238,8 @@
     for (const k in o) {
       const v = o[k];
       switch (k) {
-        case "stroke": st.stroke = parseColor(fn, "stroke", v); break;
-        case "fill": st.fill = parseColor(fn, "fill", v); break;
+        case "stroke": st.stroke = parsePaint(fn, "stroke", v); break;
+        case "fill": st.fill = parsePaint(fn, "fill", v); break;
         case "width": st.width = pos(fn, "width", v); break;
         case "opacity": case "strokeOpacity": case "fillOpacity":
           num(fn, k, v); if (v < 0 || v > 1) fail(fn, "'" + k + "' must be between 0 and 1, got " + v);
@@ -222,16 +273,17 @@
   const styleTable = [], styleIndex = new Map();
   function styleRef(st) {
     const out = {
-      stroke: colorHex(st.stroke, st.opacity * st.strokeOpacity),
+      stroke: paintOut(st.stroke, st.opacity * st.strokeOpacity),
       width: st.width,
       dash: st.dash,
       cap: st.cap,
       join: st.join,
-      fill: colorHex(st.fill, st.opacity * st.fillOpacity),
+      fill: paintOut(st.fill, st.opacity * st.fillOpacity),
       rule: st.fillRule,
     };
     if (out.width === 0) out.stroke = null;
-    const key = out.stroke + "|" + out.width + "|" + (Array.isArray(out.dash) ? out.dash.join(",") : out.dash) + "|" + out.cap + "|" + out.join + "|" + out.fill + "|" + out.rule;
+    const pk = (v) => (v !== null && typeof v === "object" ? JSON.stringify(v) : v);
+    const key = pk(out.stroke) + "|" + out.width + "|" + (Array.isArray(out.dash) ? out.dash.join(",") : out.dash) + "|" + out.cap + "|" + out.join + "|" + pk(out.fill) + "|" + out.rule;
     let i = styleIndex.get(key);
     if (i === undefined) { i = styleTable.length; styleTable.push(out); styleIndex.set(key, i); }
     return i;
@@ -307,7 +359,6 @@
   const worldCubics = (cs) => cs.map((c) => c.map((p) => tx(p[0], p[1])));
 
   // ---------------------------------------------------------------- primitives
-  const API = {};
 
   API.line = function line(x1, y1, x2, y2, o) {
     argCount("line", arguments, 4, "line(x1, y1, x2, y2, opts?)");

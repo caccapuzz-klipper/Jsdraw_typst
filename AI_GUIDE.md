@@ -44,6 +44,18 @@ Colors: `"#rgb"`, `"#rrggbb"`, `"#rrggbbaa"`, CSS names (`"steelblue"`; these ar
 `"rgb(255, 0, 0)"`, `"rgba(0,0,255,0.5)"`, `"hsl(200, 70%, 50%)"`, `[r, g, b]` or `[r, g, b, a]` (0–255, a 0–1).
 Unknown option names are errors.
 
+## Gradients (usable wherever a color is accepted for `fill` or `stroke`)
+```js
+linearGradient(stops, { angle })                  // angle in degrees: 0 = left→right, 90 = bottom→top
+radialGradient(stops, { center: [cx, cy], radius }) // defaults: center [0.5, 0.5], radius 0.5
+// stops: ["red", "white", "blue"] (evenly spaced) or [["red", 0], ["white", 0.3], ["blue", 1]]
+rect(0, 0, 4, 1, { fill: linearGradient(["#7c4732", "#f0bfa6", "#693926"]) });          // metallic tube
+circle(0, 0, 1, { fill: radialGradient(["white", "navy"], { center: [0.3, 0.7] }) });    // shaded ball
+```
+Positions are relative to each shape's own bounding box (0…1, y up), in figure orientation: rotating a
+shape does not rotate its gradient. Typst's `gradient.linear(..., angle: 90deg)` (top→bottom) is
+`linearGradient(..., { angle: -90 })` here. `opacity` applies to gradients too.
+
 ## Transforms (stack)
 ```js
 push(); translate(x, y); rotate(deg); rotate(deg, cx, cy); scale(s); scale(sx, sy); pop();

@@ -148,6 +148,25 @@ Colori: `"#rgb"`, `"#rgba"`, `"#rrggbb"`, `"#rrggbbaa"`, nomi CSS (`"steelblue"`
 CSS, non quelli di Typst), `"rgb(...)"`, `"rgba(...)"`, `"hsl(...)"`, `"hsla(...)"`, `[r, g, b]`, `[r, g, b, a]`.
 Chiavi sconosciute sono un errore.
 
+### Gradienti
+
+Utilizzabili ovunque si accetta un colore per `fill` o `stroke`:
+
+```js
+linearGradient(stops, { angle })                    // gradi: 0 = da sinistra a destra, 90 = dal basso in alto
+radialGradient(stops, { center: [cx, cy], radius })  // default: center [0.5, 0.5], radius 0.5
+// stops: ["red", "white", "blue"] (equidistanti) oppure [["red", 0], ["white", 0.3], ["blue", 1]]
+rect(0, 0, 4, 1, { fill: linearGradient(["#7c4732", "#f0bfa6", "#693926"]) });
+circle(0, 0, 1, { fill: radialGradient(["white", "navy"], { center: [0.3, 0.7] }) });
+```
+
+Come in Typst/CeTZ le posizioni sono relative al riquadro della singola forma (0…1, qui con y verso
+l'alto), nell'orientamento della figura: ruotare una forma non ruota il suo gradiente; l'angolo dei
+gradienti lineari è corretto per il rapporto d'aspetto della forma, come fa Typst. Conversione da Typst:
+`gradient.linear(..., angle: 90deg)` (dall'alto in basso) = `linearGradient(..., { angle: -90 })`.
+`opacity` si applica anche ai gradienti. I colori sono interpolati come in Typst (Oklab): nel backend
+SVG il gradiente viene campionato da Typst stesso (64 campioni più gli stop esatti).
+
 ### Trasformazioni
 
 `push()`, `pop()`, `translate(x, y)`, `rotate(gradi)`, `rotate(gradi, cx, cy)`, `scale(s)`, `scale(sx, sy)`,
@@ -198,6 +217,9 @@ label(markupTypst, x, y, { anchor, size, color, angle })
   confronta i PNG (dopo una sfocatura di 1 px che ignora l'anti-aliasing): differenza 0,000–0,001% su tutti
   i documenti di test; uno spostamento di 1 px vale circa l'1% e viene rilevato.
 - In PDF entrambi i backend sono vettoriali.
+- Gradienti: nel backend CeTZ sono gradienti Typst nativi; nel backend SVG `<linearGradient>`/`<radialGradient>`
+  con gli stessi riquadri e la stessa correzione d'angolo. Differenza misurata: pochi livelli su 255; fino a
+  ~10 livelli per gradienti radiali su forme ruotate molto allungate (alone leggermente diverso).
 
 ## Errori
 
@@ -209,8 +231,8 @@ error: assertion failed: jsdraw: JavaScript TypeError: circle: 'r' must be a fin
   at line 2, column 1:  circle(0, 0, 'a')
 ```
 
-Sono controllati: tipi e numero degli argomenti, numeri non finiti (NaN, Infinity), colori, opzioni e ancore
-sconosciute, `pop()` senza `push()`, `lineTo` prima di `moveTo`, archi vuoti, `$` non bilanciati nelle
+Sono controllati: tipi e numero degli argomenti, numeri non finiti (NaN, Infinity), colori, gradienti
+(stop, posizioni, opzioni), opzioni e ancore sconosciute, `pop()` senza `push()`, `lineTo` prima di `moveTo`, archi vuoti, `$` non bilanciati nelle
 etichette, uso di `Date`, cicli infiniti (`max-steps`) e memoria (`memory-mb`), `data` non convertibile.
 
 Limiti noti: il prefisso `assertion failed:` è imposto da Typst (non esiste un modo per sollevare un errore

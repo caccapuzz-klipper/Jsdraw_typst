@@ -21,16 +21,30 @@
   panic("jsdraw: " + path + " has type " + str(t) + ", which cannot be passed to JavaScript (use numbers, strings, booleans, arrays, dictionaries, lengths, angles or colors)")
 }
 
+/// Typst gradient for a jsdraw gradient spec (positions relative to the shape's bounding box).
+/// jsdraw angles are counter-clockwise with y up; Typst's are clockwise (y down), hence the sign flip.
+#let gradient-of(g) = {
+  let stops = g.stops.map(((c, t)) => (rgb(c), t * 100%))
+  if g.type == "linear" {
+    gradient.linear(..stops, angle: -g.angle * 1deg)
+  } else {
+    gradient.radial(..stops, center: (g.cx * 100%, (1 - g.cy) * 100%), radius: g.r * 100%)
+  }
+}
+
+/// Typst paint (color or gradient) for a jsdraw paint ("#rrggbbaa", gradient spec or none).
+#let paint-of(p) = if p == none { none } else if type(p) == str { rgb(p) } else { gradient-of(p) }
+
 /// Typst stroke dictionary for a jsdraw style, or none.
 #let stroke-of(s) = {
   if s.stroke == none { return none }
   let dash = if s.dash == none { "solid" } else if type(s.dash) == str { s.dash } else {
     (array: s.dash.map(d => d * 1pt), phase: 0pt)
   }
-  (paint: rgb(s.stroke), thickness: s.width * 1pt, dash: dash, cap: s.cap, join: s.join)
+  (paint: paint-of(s.stroke), thickness: s.width * 1pt, dash: dash, cap: s.cap, join: s.join)
 }
 
-#let fill-of(s) = if s.fill == none { none } else { rgb(s.fill) }
+#let fill-of(s) = paint-of(s.fill)
 
 /// Evaluated label body: Typst markup → content, with size and color applied.
 /// `l` = (text, x, y, anchor, size, color, angle)

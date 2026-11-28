@@ -3,3 +3,4 @@ bench/work/
 *.pdf
 examples/*.png
 __pycache__/
+bench/saldatura/*.png
