@@ -26,6 +26,7 @@
 
   // ---------------------------------------------------------------- errors
   function fail(fn, msg) { throw new TypeError(fn + ": " + msg); }
+  function failRange(fn, msg) { throw new RangeError(fn + ": " + msg); }
   function show(v) {
     if (typeof v === "string") return JSON.stringify(v);
     if (typeof v === "number" || typeof v === "function") return typeof v === "function" ? "a function" : String(v);
@@ -51,6 +52,8 @@
   }
   function point(fn, name, p) {
     if (Array.isArray(p) && p.length === 2) return [num(fn, name + "[0]", p[0]), num(fn, name + "[1]", p[1])];
+    if (isShape(p))
+      fail(fn, "'" + name + "' is a shape (bounding box), not a point: use one of its anchors, e.g. shape.center, shape.east, shape.north, shape.ne");
     if (p && typeof p === "object" && "x" in p && "y" in p) return [num(fn, name + ".x", p.x), num(fn, name + ".y", p.y)];
     fail(fn, "'" + name + "' must be a point [x, y] or {x, y}, got " + show(p));
   }
@@ -67,6 +70,47 @@
   function argCount(fn, args, n, sig) {
     if (args.length < n) fail(fn, "expected " + sig + ", got " + args.length + " argument(s)");
   }
+  // true when v can only be meant as a point argument ([x, y] or {x, y}) rather than a number
+  const isPointArg = (v) => v !== null && typeof v === "object";
+  function checkKeys(fn, o, keys) {
+    for (const k in o) if (keys.indexOf(k) < 0) fail(fn, "unknown option " + show(k) + "; valid options: " + keys.join(", "));
+  }
+
+  // ---------------------------------------------------------------- geometry objects
+  // Returned by every primitive and by group(): the bounding box of what was drawn, expressed in the
+  // coordinate system of the call (the same frame as its arguments), with named anchors as [x, y].
+  // With no transform active this is the final figure frame. The x/y/x0/... fields are plain numbers;
+  // the anchors are computed on access (cheap objects: primitives can be drawn by the thousand).
+  class Geom {
+    constructor(x0, y0, x1, y1) { this.x0 = x0; this.y0 = y0; this.x1 = x1; this.y1 = y1; }
+    get x() { return this.x0; }
+    get y() { return this.y0; }
+    get w() { return this.x1 - this.x0; }
+    get h() { return this.y1 - this.y0; }
+    get cx() { return (this.x0 + this.x1) / 2; }
+    get cy() { return (this.y0 + this.y1) / 2; }
+    get center() { return [this.cx, this.cy]; }
+    get north() { return [this.cx, this.y1]; }
+    get south() { return [this.cx, this.y0]; }
+    get east() { return [this.x1, this.cy]; }
+    get west() { return [this.x0, this.cy]; }
+    get ne() { return [this.x1, this.y1]; }
+    get nw() { return [this.x0, this.y1]; }
+    get se() { return [this.x1, this.y0]; }
+    get sw() { return [this.x0, this.y0]; }
+    get n() { return this.north; }
+    get s() { return this.south; }
+    get e() { return this.east; }
+    toJSON() { return { x: this.x0, y: this.y0, w: this.w, h: this.h }; }
+  }
+  const GEOM_KEYS = ["x", "y", "w", "h", "x0", "y0", "x1", "y1", "cx", "cy", "center", "north", "south", "east",
+    "west", "ne", "nw", "se", "sw", "n", "s", "e"];
+  // a geometry object, or a path builder (which carries the geometry of its path)
+  const isShape = (g) => g instanceof Geom || (g !== null && typeof g === "object" && g.__jsdrawShape === true);
+  const toGeom = (g) => (g instanceof Geom ? g : g.x0 === undefined ? null : new Geom(g.x0, g.y0, g.x1, g.y1));
+  // Local bounding-box accumulator: [x0, y0, x1, y1]
+  const newBox = () => [Infinity, Infinity, -Infinity, -Infinity];
+  function addBox(b, x, y) { if (x < b[0]) b[0] = x; if (x > b[2]) b[2] = x; if (y < b[1]) b[1] = y; if (y > b[3]) b[3] = y; }
 
   // ---------------------------------------------------------------- colors
   const NAMED = {
@@ -307,7 +351,9 @@
   // ---------------------------------------------------------------- bbox
   let bx0 = Infinity, by0 = Infinity, bx1 = -Infinity, by1 = -Infinity;
   function grow(x, y) { if (x < bx0) bx0 = x; if (x > bx1) bx1 = x; if (y < by0) by0 = y; if (y > by1) by1 = y; }
-  function growCubic(p0, p1, p2, p3) {
+  function growCubic(p0, p1, p2, p3) { cubicExt(p0, p1, p2, p3, grow); }
+  // Calls add(x, y) for the end points and the axis extrema of a cubic bezier.
+  function cubicExt(p0, p1, p2, p3, grow) {
     grow(p0[0], p0[1]); grow(p3[0], p3[1]);
     for (let k = 0; k < 2; k++) {
       const a = -p0[k] + 3 * p1[k] - 3 * p2[k] + p3[k], b = 2 * (p0[k] - 2 * p1[k] + p2[k]), c = p1[k] - p0[k];
@@ -319,6 +365,43 @@
         grow(u * u * u * p0[0] + 3 * u * u * t * p1[0] + 3 * u * t * t * p2[0] + t * t * t * p3[0],
           u * u * u * p0[1] + 3 * u * u * t * p1[1] + 3 * u * t * t * p2[1] + t * t * t * p3[1]);
       }
+    }
+  }
+  // Group trackers: group() (and the composite helpers) collect the extent of everything drawn
+  // inside them, mapped back to the frame active when the tracker started.
+  const trackers = [];
+  const invert = (m) => {
+    const det = m[0] * m[3] - m[1] * m[2];
+    return [m[3] / det, -m[1] / det, -m[2] / det, m[0] / det, (m[2] * m[5] - m[3] * m[4]) / det, (m[1] * m[4] - m[0] * m[5]) / det];
+  };
+  function track(lx, ly) {   // (lx, ly) in the CURRENT local frame
+    const w = tx(lx, ly);
+    for (let i = 0; i < trackers.length; i++) {
+      const t = trackers[i], v = t.inv;
+      addBox(t.box, v[0] * w[0] + v[2] * w[1] + v[4], v[1] * w[0] + v[3] * w[1] + v[5]);
+    }
+  }
+  // Ends a primitive: reports its local box to the trackers and returns its geometry object.
+  function done4(x0, y0, x1, y1) {
+    if (trackers.length) { track(x0, y0); track(x1, y0); track(x1, y1); track(x0, y1); }
+    return new Geom(x0, y0, x1, y1);
+  }
+  const done = (b) => done4(b[0], b[1], b[2], b[3]);
+  function collect(fn) {
+    const t = { inv: invert(state.m), box: newBox() };
+    trackers.push(t);
+    try { fn(); } finally { trackers.splice(trackers.lastIndexOf(t), 1); }
+    const b = t.box;   // (outer trackers already saw every point drawn inside)
+    if (!(b[0] <= b[2])) return null;
+    return new Geom(b[0], b[1], b[2], b[3]);
+  }
+  function arcBox(b, cx, cy, rx, ry, a0, a1) {
+    const lo = Math.min(a0, a1), hi = Math.max(a0, a1);
+    addBox(b, cx + rx * Math.cos(a0 * Math.PI / 180), cy + ry * Math.sin(a0 * Math.PI / 180));
+    addBox(b, cx + rx * Math.cos(a1 * Math.PI / 180), cy + ry * Math.sin(a1 * Math.PI / 180));
+    for (let k = Math.ceil(lo / 90); k * 90 <= hi; k++) {
+      const q = ((k % 4) + 4) % 4;
+      addBox(b, cx + rx * (q === 0 ? 1 : q === 2 ? -1 : 0), cy + ry * (q === 1 ? 1 : q === 3 ? -1 : 0));
     }
   }
   const q2c = (p0, c, p1) => [p0, [p0[0] + (2 / 3) * (c[0] - p0[0]), p0[1] + (2 / 3) * (c[1] - p0[1])],
@@ -380,23 +463,34 @@
   // ---------------------------------------------------------------- primitives
 
   API.line = function line(x1, y1, x2, y2, o) {
+    if (isPointArg(x1)) {   // line(p1, p2, opts?)
+      const a = point("line", "p1", x1), b = point("line", "p2", y1);
+      return API.line(a[0], a[1], b[0], b[1], x2);
+    }
     argCount("line", arguments, 4, "line(x1, y1, x2, y2, opts?)");
     if (!(isNum(x1) && isNum(y1) && isNum(x2) && isNum(y2))) badNums("line", ["x1", "y1", "x2", "y2"], [x1, y1, x2, y2]);
     const s = currentStyle("line", optsObj("line", o));
     const a = tx(x1, y1), b = tx(x2, y2); grow(a[0], a[1]); grow(b[0], b[1]);
     emit(["L", s, 0, R(a[0]), R(a[1]), R(b[0]), R(b[1])]);
+    return x1 < x2 ? (y1 < y2 ? done4(x1, y1, x2, y2) : done4(x1, y2, x2, y1)) : (y1 < y2 ? done4(x2, y1, x1, y2) : done4(x2, y2, x1, y1));
   };
   function poly(fn, pts, o, close) {
     const p = points(fn, pts, 2), n = p.length;
     const s = currentStyle(fn, optsObj(fn, o));
-    const w = ["L", s, close ? 1 : 0];
-    for (let i = 0; i < n; i++) { const q = tx(p[i][0], p[i][1]); grow(q[0], q[1]); w.push(R(q[0]), R(q[1])); }
+    const w = ["L", s, close ? 1 : 0], lb = newBox();
+    for (let i = 0; i < n; i++) { const q = tx(p[i][0], p[i][1]); grow(q[0], q[1]); w.push(R(q[0]), R(q[1])); addBox(lb, p[i][0], p[i][1]); }
     emit(w);
+    return done(lb);
   }
-  API.polyline = function polyline(pts, o) { poly("polyline", pts, o, false); };
-  API.polygon = function polygon(pts, o) { poly("polygon", pts, o, true); };
+  API.polyline = function polyline(pts, o) { return poly("polyline", pts, o, false); };
+  API.polygon = function polygon(pts, o) { return poly("polygon", pts, o, true); };
 
   API.rect = function rect(x, y, w, h, o) {
+    if (isPointArg(x)) {   // rect([x, y], w, h, opts?)
+      const p = point("rect", "corner", x);
+      argCount("rect", arguments, 3, "rect([x, y], width, height, opts?) with [x, y] the bottom-left corner");
+      return API.rect(p[0], p[1], y, w, h);
+    }
     argCount("rect", arguments, 4, "rect(x, y, width, height, opts?) with (x, y) the bottom-left corner");
     num("rect", "x", x); num("rect", "y", y); num("rect", "width", w); num("rect", "height", h);
     const s = currentStyle("rect", optsObj("rect", o));
@@ -405,6 +499,7 @@
     if (isAxisAligned(state.m)) {
       emit(["R", s, R(Math.min(c[0][0], c[2][0])), R(Math.min(c[0][1], c[2][1])), R(Math.max(c[0][0], c[2][0])), R(Math.max(c[0][1], c[2][1]))]);
     } else emit(["L", s, 1, R(c[0][0]), R(c[0][1]), R(c[1][0]), R(c[1][1]), R(c[2][0]), R(c[2][1]), R(c[3][0]), R(c[3][1])]);
+    return done4(Math.min(x, x + w), Math.min(y, y + h), Math.max(x, x + w), Math.max(y, y + h));
   };
 
   function ellipseImpl(fn, cx, cy, rx, ry, o) {
@@ -424,14 +519,26 @@
     return cubicsToPath(s, cs, true);
   }
   API.circle = function circle(cx, cy, r, o) {
+    if (isPointArg(cx)) {   // circle([cx, cy], r, opts?)
+      const p = point("circle", "center", cx);
+      argCount("circle", arguments, 2, "circle([cx, cy], r, opts?)");
+      return API.circle(p[0], p[1], cy, r);
+    }
     argCount("circle", arguments, 3, "circle(cx, cy, r, opts?)");
     num("circle", "cx", cx); num("circle", "cy", cy); pos("circle", "r", r);
     ellipseImpl("circle", cx, cy, r, r, o);
+    return done4(cx - r, cy - r, cx + r, cy + r);
   };
   API.ellipse = function ellipse(cx, cy, rx, ry, o) {
+    if (isPointArg(cx)) {   // ellipse([cx, cy], rx, ry, opts?)
+      const p = point("ellipse", "center", cx);
+      argCount("ellipse", arguments, 3, "ellipse([cx, cy], rx, ry, opts?)");
+      return API.ellipse(p[0], p[1], cy, rx, ry);
+    }
     argCount("ellipse", arguments, 4, "ellipse(cx, cy, rx, ry, opts?)");
     num("ellipse", "cx", cx); num("ellipse", "cy", cy); pos("ellipse", "rx", rx); pos("ellipse", "ry", ry);
     ellipseImpl("ellipse", cx, cy, rx, ry, o);
+    return done4(cx - rx, cy - ry, cx + rx, cy + ry);
   };
 
   API.arc = function arc(cx, cy, r, start, end, o) {
@@ -443,7 +550,13 @@
     if (end === start) fail("arc", "startDeg and endDeg are equal (" + start + "): the arc would be empty");
     if (Math.abs(end - start) > 360) fail("arc", "the arc spans more than 360 degrees (" + start + " to " + end + ")");
     const s = currentStyle("arc", o, ["mode"]);
-    const m = state.m;
+    const m = state.m, lb = newBox();
+    arcBox(lb, cx, cy, r, r, start, end);
+    if (mode === "pie") addBox(lb, cx, cy);
+    arcImpl(s, m, cx, cy, r, start, end, mode);
+    return done(lb);
+  };
+  function arcImpl(s, m, cx, cy, r, start, end, mode) {
     const cs = worldCubics(arcCubics(cx, cy, r, r, start, end));
     if (isSimilarity(m)) {
       const rot = Math.atan2(m[1], m[0]) * 180 / Math.PI, k = Math.hypot(m[0], m[1]), c = tx(cx, cy);
@@ -454,7 +567,7 @@
     const c = tx(cx, cy);
     if (mode === "pie") return cubicsToPath(s, cs, true, c, null);
     return cubicsToPath(s, cs, mode === "chord");
-  };
+  }
 
   API.bezier = function bezier() {
     const a = Array.prototype.slice.call(arguments);
@@ -464,37 +577,43 @@
       fail("bezier", "expected bezier(x0,y0, cx,cy, x1,y1, opts?) (quadratic) or bezier(x0,y0, c1x,c1y, c2x,c2y, x1,y1, opts?) (cubic), got " + arguments.length + " argument(s)");
     for (let i = 0; i < a.length; i++) if (!isNum(a[i])) num("bezier", "argument " + (i + 1), a[i]);
     const s = currentStyle("bezier", optsObj("bezier", o));
-    const p = []; for (let i = 0; i < a.length; i += 2) p.push(tx(a[i], a[i + 1]));
-    if (p.length === 3) { const c = q2c(p[0], p[1], p[2]); growCubic(c[0], c[1], c[2], c[3]); }
-    else growCubic(p[0], p[1], p[2], p[3]);
+    const p = [], l = []; for (let i = 0; i < a.length; i += 2) { p.push(tx(a[i], a[i + 1])); l.push([a[i], a[i + 1]]); }
+    const lb = newBox(), add = (x, y) => addBox(lb, x, y);
+    if (p.length === 3) { const c = q2c(p[0], p[1], p[2]); growCubic(c[0], c[1], c[2], c[3]); const d = q2c(l[0], l[1], l[2]); cubicExt(d[0], d[1], d[2], d[3], add); }
+    else { growCubic(p[0], p[1], p[2], p[3]); cubicExt(l[0], l[1], l[2], l[3], add); }
     const w = ["B", s]; for (let i = 0; i < p.length; i++) w.push(R(p[i][0]), R(p[i][1]));
     emit(w);
+    return done(lb);
   };
 
   API.path = function path(o) {
     const s = currentStyle("path", optsObj("path", o));
     const subs = [];
     emit(["P", s, subs]);
-    let cur = null, sub = null, startPt = null;
+    let cur = null, sub = null, startPt = null, lcur = null;
+    const lb = newBox();   // local bounding box (same frame as the arguments)
+    const add = (x, y) => { addBox(lb, x, y); if (trackers.length) track(x, y); };
     const need = (fn) => { if (!cur) fail("path." + fn, "call moveTo(x, y) first"); };
     const b = {
       moveTo(x, y) {
         num("path.moveTo", "x", x); num("path.moveTo", "y", y);
-        cur = tx(x, y); startPt = cur; grow(cur[0], cur[1]);
+        cur = tx(x, y); startPt = cur; grow(cur[0], cur[1]); add(x, y); lcur = [x, y];
         sub = [0, R(cur[0]), R(cur[1])]; subs.push(sub); return b;
       },
       lineTo(x, y) {
         need("lineTo"); num("path.lineTo", "x", x); num("path.lineTo", "y", y);
-        cur = tx(x, y); grow(cur[0], cur[1]); sub.push("L", R(cur[0]), R(cur[1])); return b;
+        cur = tx(x, y); grow(cur[0], cur[1]); add(x, y); lcur = [x, y]; sub.push("L", R(cur[0]), R(cur[1])); return b;
       },
       quadTo(cx, cy, x, y) {
         need("quadTo"); if (!(isNum(cx) && isNum(cy) && isNum(x) && isNum(y))) badNums("path.quadTo", ["cx", "cy", "x", "y"], [cx, cy, x, y]);
         const c = tx(cx, cy), p = tx(x, y), q = q2c(cur, c, p); growCubic(q[0], q[1], q[2], q[3]);
+        const lq = q2c(lcur, [cx, cy], [x, y]); cubicExt(lq[0], lq[1], lq[2], lq[3], add); lcur = [x, y];
         sub.push("Q", R(c[0]), R(c[1]), R(p[0]), R(p[1])); cur = p; return b;
       },
       curveTo(c1x, c1y, c2x, c2y, x, y) {
         need("curveTo"); if (!(isNum(c1x) && isNum(c1y) && isNum(c2x) && isNum(c2y) && isNum(x) && isNum(y))) badNums("path.curveTo", ["c1x", "c1y", "c2x", "c2y", "x", "y"], [c1x, c1y, c2x, c2y, x, y]);
         const c1 = tx(c1x, c1y), c2 = tx(c2x, c2y), p = tx(x, y); growCubic(cur, c1, c2, p);
+        cubicExt(lcur, [c1x, c1y], [c2x, c2y], [x, y], add); lcur = [x, y];
         sub.push("C", R(c1[0]), R(c1[1]), R(c2[0]), R(c2[1]), R(p[0]), R(p[1])); cur = p; return b;
       },
       arc(cx, cy, r, start, end) {
@@ -503,12 +622,19 @@
         if (!cur) b.moveTo(cx + r * Math.cos(start * Math.PI / 180), cy + r * Math.sin(start * Math.PI / 180));
         else { cur = cs[0][0]; grow(cur[0], cur[1]); sub.push("L", R(cur[0]), R(cur[1])); }
         for (const c of cs) { growCubic(c[0], c[1], c[2], c[3]); sub.push("C", R(c[1][0]), R(c[1][1]), R(c[2][0]), R(c[2][1]), R(c[3][0]), R(c[3][1])); }
+        const ab = newBox(); arcBox(ab, cx, cy, r, r, start, end);
+        add(ab[0], ab[1]); add(ab[2], ab[3]); if (trackers.length) { track(ab[2], ab[1]); track(ab[0], ab[3]); }
+        lcur = [cx + r * Math.cos(end * Math.PI / 180), cy + r * Math.sin(end * Math.PI / 180)];
         cur = cs[cs.length - 1][3]; return b;
       },
       close() {
         need("close"); sub[0] = 1; cur = startPt; return b;
       },
     };
+    // the builder is also the path's geometry object (live: it grows with the path)
+    Object.defineProperty(b, "__jsdrawShape", { value: true });
+    for (const k of GEOM_KEYS) Object.defineProperty(b, k, {
+      get() { return lb[0] <= lb[2] ? new Geom(lb[0], lb[1], lb[2], lb[3])[k] : undefined; }, enumerable: false });
     return b;
   };
 
@@ -520,7 +646,7 @@
     // placement words (where the label goes relative to the point)
     above: "south", below: "north", left: "east", right: "west",
     "above-left": "south-east", "above-right": "south-west", "below-left": "north-east", "below-right": "north-west" };
-  const LABEL_KEYS = ["anchor", "size", "color", "angle"];
+  const LABEL_KEYS = ["anchor", "size", "color", "angle", "dx", "dy"];
   // Catch the most common markup mistakes here, so the error points at the user's JS line
   // (Typst's own eval errors cannot be caught and would point inside jsdraw).
   function checkMarkup(t) {
@@ -539,7 +665,11 @@
     if (depth !== 0) fail("label", "unbalanced bracket in the math of " + show(t));
   }
   API.label = function label(text, x, y, o) {
-    argCount("label", arguments, 3, "label(typstMarkup, x, y, opts?)");
+    if (isPointArg(x)) {   // label(text, [x, y], opts?)
+      argCount("label", arguments, 2, "label(typstMarkup, [x, y], opts?)");
+      const p = point("label", "point", x);
+      o = y; x = p[0]; y = p[1];
+    } else argCount("label", arguments, 3, "label(typstMarkup, x, y, opts?) or label(typstMarkup, [x, y], opts?)");
     if (typeof text === "number") text = String(text);
     if (typeof text !== "string") fail("label", "the first argument must be a string of Typst markup like '$theta_1$', got " + show(text));
     checkMarkup(text);
@@ -552,6 +682,9 @@
     if (o.size !== undefined && o.size !== null) size = pos("label", "size", o.size);
     const col = o.color === undefined ? null : parseColor("label", "color", o.color);
     const angle = o.angle === undefined ? 0 : num("label", "angle", o.angle);
+    if (o.dx !== undefined) x += num("label", "dx", o.dx);
+    if (o.dy !== undefined) y += num("label", "dy", o.dy);
+    if (trackers.length) track(x, y);
     const p = tx(x, y);
     labels.push([text, R(p[0]), R(p[1]), ANCHORS[an], size, colorHex(col, 1), R(angle)]);
     if (LINES) labelLines.push(srcLine());
@@ -567,7 +700,9 @@
   };
   API.group = function group(fn) {
     if (typeof fn !== "function") fail("group", "expected a function, e.g. group(() => { rotate(30); ... })");
-    API.push(); try { fn(); } finally { API.pop(); }
+    let g = null;
+    API.push(); try { g = collect(fn); } finally { API.pop(); }
+    return g;   // bounding box of the group's content, in the caller's frame (null if nothing drawn)
   };
   API.translate = function translate(x, y) {
     num("translate", "x", x); num("translate", "y", y === undefined ? 0 : y);
@@ -608,6 +743,340 @@
     if (n < 2 || n !== Math.floor(n)) fail("linspace", "n must be an integer >= 2, got " + n);
     const out = []; for (let i = 0; i < n; i++) out.push(a + (b - a) * i / (n - 1)); return out;
   };
+
+  // ---------------------------------------------------------------- 2D vectors (points are [x, y])
+  const V = (fn, name, p) => point(fn, name, p);
+  // cos/sin in degrees, exact at multiples of 90° (polar(1, 90) is [0, 1], not [6e-17, 1])
+  const cosd = (d) => { const q = d / 90; return q === Math.round(q) ? [1, 0, -1, 0][((q % 4) + 4) % 4] : Math.cos(d * Math.PI / 180); };
+  const sind = (d) => cosd(d - 90);
+  API.vadd = function vadd(a, b) { a = V("vadd", "a", a); b = V("vadd", "b", b); return [a[0] + b[0], a[1] + b[1]]; };
+  API.vsub = function vsub(a, b) { a = V("vsub", "a", a); b = V("vsub", "b", b); return [a[0] - b[0], a[1] - b[1]]; };
+  API.vmul = function vmul(v, k) { v = V("vmul", "v", v); num("vmul", "s", k); return [v[0] * k, v[1] * k]; };
+  API.vlen = function vlen(v) { v = V("vlen", "v", v); return Math.hypot(v[0], v[1]); };
+  API.vdist = function vdist(a, b) { a = V("vdist", "a", a); b = V("vdist", "b", b); return Math.hypot(b[0] - a[0], b[1] - a[1]); };
+  API.vnorm = function vnorm(v) {
+    v = V("vnorm", "v", v); const l = Math.hypot(v[0], v[1]);
+    if (l < 1e-12) failRange("vnorm", "cannot normalize the zero vector");
+    return [v[0] / l, v[1] / l];
+  };
+  API.polar = function polar(r, d, origin) {
+    num("polar", "r", r); num("polar", "deg", d);
+    const o = origin === undefined ? [0, 0] : V("polar", "origin", origin);
+    return [o[0] + r * cosd(d), o[1] + r * sind(d)];
+  };
+  API.mid = function mid(p1, p2, t) {
+    p1 = V("mid", "p1", p1); p2 = V("mid", "p2", p2); t = t === undefined ? 0.5 : num("mid", "t", t);
+    return [p1[0] + (p2[0] - p1[0]) * t, p1[1] + (p2[1] - p1[1]) * t];
+  };
+  // point at fraction t of p1 -> p2, moved by dist along the LEFT normal (direction rotated by +90°)
+  API.perp = function perp(p1, p2, dist, t) {
+    p1 = V("perp", "p1", p1); p2 = V("perp", "p2", p2); num("perp", "dist", dist); t = t === undefined ? 0.5 : num("perp", "t", t);
+    const dx = p2[0] - p1[0], dy = p2[1] - p1[1], l = Math.hypot(dx, dy);
+    if (l < 1e-12) failRange("perp", "p1 and p2 are the same point: the direction is undefined");
+    return [p1[0] + dx * t - dy / l * dist, p1[1] + dy * t + dx / l * dist];
+  };
+
+  // ---------------------------------------------------------------- composite helpers
+  // They only call the primitives above, so both backends stay pixel-equivalent.
+  // Splits opts into the helper's own keys and the style keys (validated, unknown keys are errors).
+  function splitOpts(fn, o, own) {
+    o = optsObj(fn, o);
+    const mine = {}, sty = {};
+    for (const k in o) {
+      if (own.indexOf(k) >= 0) mine[k] = o[k];
+      else if (STYLE_KEYS.indexOf(k) >= 0) sty[k] = o[k];
+      else fail(fn, "unknown option " + show(k) + "; valid options: " + own.concat(STYLE_KEYS).join(", "));
+    }
+    checkStyle(fn, sty, state.style);   // validate now, so errors name the helper
+    return [mine, sty];
+  }
+  const without = (o, keys) => { const r = {}; for (const k in o) if (keys.indexOf(k) < 0) r[k] = o[k]; return r; };
+  function headOpts(fn, h) {
+    const head = h.head === undefined ? "end" : h.head;
+    if (["end", "start", "both", "none"].indexOf(head) < 0) fail(fn, "'head' must be 'end', 'start', 'both' or 'none', got " + show(head));
+    const size = h.headSize === undefined ? 0.18 : pos(fn, "headSize", h.headSize);
+    const ang = h.headAngle === undefined ? 25 : num(fn, "headAngle", h.headAngle);
+    if (ang <= 0 || ang >= 90) failRange(fn, "'headAngle' must be between 0 and 90 degrees, got " + ang);
+    return { start: head === "start" || head === "both", end: head === "end" || head === "both", size, ang };
+  }
+  // Style of an arrow head: filled with the stroke paint, no outline.
+  function headStyle(sty) {
+    const st = checkStyle("arrow", sty, state.style);
+    const o = { stroke: null, fill: st.stroke, fillOpacity: st.strokeOpacity };
+    if (sty.opacity !== undefined) o.opacity = sty.opacity;
+    return st.stroke ? o : null;
+  }
+  // Filled triangle with its tip at `tip`, pointing along the unit vector u.
+  function drawHead(tip, u, size, ang, hs) {
+    const t = Math.tan(ang * Math.PI / 180) * size, bx = tip[0] - u[0] * size, by = tip[1] - u[1] * size;
+    API.polygon([tip, [bx - u[1] * t, by + u[0] * t], [bx + u[1] * t, by - u[0] * t]], hs);
+  }
+
+  API.arrow = function arrow(x1, y1, x2, y2, o) {
+    let a, b;
+    if (isPointArg(x1)) {
+      argCount("arrow", arguments, 2, "arrow(p1, p2, opts?)");
+      a = point("arrow", "p1", x1); b = point("arrow", "p2", y1); o = x2;
+    } else {
+      argCount("arrow", arguments, 4, "arrow(x1, y1, x2, y2, opts?) or arrow(p1, p2, opts?)");
+      if (!(isNum(x1) && isNum(y1) && isNum(x2) && isNum(y2))) badNums("arrow", ["x1", "y1", "x2", "y2"], [x1, y1, x2, y2]);
+      a = [x1, y1]; b = [x2, y2];
+    }
+    const [h, sty] = splitOpts("arrow", o, ["head", "headSize", "headAngle"]);
+    const hd = headOpts("arrow", h);
+    const dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy);
+    if (len < 1e-12) failRange("arrow", "the start and end points are the same: the direction is undefined");
+    const u = [dx / len, dy / len], nh = (hd.start ? 1 : 0) + (hd.end ? 1 : 0);
+    const size = nh ? Math.min(hd.size, len / nh) : 0;      // short arrows get smaller heads
+    const hs = nh ? headStyle(sty) : null;
+    return collect(() => {
+      // the shaft stops inside the head, so a thick stroke never pokes past the tip
+      const cut = hs ? size * 0.5 : 0;
+      const s0 = hd.start ? [a[0] + u[0] * cut, a[1] + u[1] * cut] : a, s1 = hd.end ? [b[0] - u[0] * cut, b[1] - u[1] * cut] : b;
+      API.line(s0[0], s0[1], s1[0], s1[1], sty);
+      if (hs && hd.end) drawHead(b, u, size, hd.ang, hs);
+      if (hs && hd.start) drawHead(a, [-u[0], -u[1]], size, hd.ang, hs);
+    });
+  };
+
+  API.arcArrow = function arcArrow(cx, cy, r, start, end, o) {
+    argCount("arcArrow", arguments, 5, "arcArrow(cx, cy, r, startDeg, endDeg, opts?)");
+    num("arcArrow", "cx", cx); num("arcArrow", "cy", cy); pos("arcArrow", "r", r);
+    num("arcArrow", "startDeg", start); num("arcArrow", "endDeg", end);
+    if (end === start) fail("arcArrow", "startDeg and endDeg are equal (" + start + "): the arc would be empty");
+    if (Math.abs(end - start) > 360) fail("arcArrow", "the arc spans more than 360 degrees (" + start + " to " + end + ")");
+    if (r === 0) failRange("arcArrow", "'r' must be > 0");
+    const [h, sty] = splitOpts("arcArrow", o, ["head", "headSize", "headAngle"]);
+    const hd = headOpts("arcArrow", h);
+    const sg = end > start ? 1 : -1, span = Math.abs(end - start) * Math.PI / 180 * r;   // arc length
+    const nh = (hd.start ? 1 : 0) + (hd.end ? 1 : 0);
+    const size = nh ? Math.min(hd.size, span / nh, 1.5 * r) : 0;
+    const hs = nh ? headStyle(sty) : null;
+    // angle (deg) swept by an arc of length L, and the chord-aligned head pointing at angle `at`
+    const sweep = (L) => 2 * Math.asin(Math.min(1, L / (2 * r))) * 180 / Math.PI;
+    const P = (d) => [cx + r * cosd(d), cy + r * sind(d)];
+    function head(at, dir) {   // dir = +1: tip at `at`, arriving while increasing the angle
+      const tip = P(at), base = P(at - dir * sweep(size)), l = Math.hypot(tip[0] - base[0], tip[1] - base[1]);
+      drawHead(tip, [(tip[0] - base[0]) / l, (tip[1] - base[1]) / l], size, hd.ang, hs);
+    }
+    return collect(() => {
+      const cut = hs ? sweep(size * 0.5) : 0;
+      const a0 = start + (hd.start && hs ? sg * cut : 0), a1 = end - (hd.end && hs ? sg * cut : 0);
+      if (Math.abs(a1 - a0) > 1e-9) API.arc(cx, cy, r, a0, a1, sty);
+      if (hs && hd.end) head(end, sg);
+      if (hs && hd.start) head(start, -sg);
+    });
+  };
+
+  // "nice" tick step (1, 2, 5 × 10^k) for about 8 ticks over the span
+  function niceStep(span) {
+    const raw = span / 8, p = Math.pow(10, Math.floor(Math.log10(raw))), f = raw / p;
+    return (f < 1.5 ? 1 : f < 3.5 ? 2 : f < 7.5 ? 5 : 10) * p;
+  }
+  const tickText = (v) => { const t = String(Number(v.toPrecision(12))); return "$" + t + "$"; };
+  function ticks(lo, hi, step) {
+    const out = [];
+    for (let k = Math.ceil(lo / step - 1e-9); k * step <= hi + step * 1e-9; k++) out.push(Number((k * step).toPrecision(12)));
+    return out;
+  }
+  const AXES_KEYS = ["xStep", "yStep", "tickSize", "tickLabels", "labelSize", "grid", "xLabel", "yLabel", "headSize"];
+  API.axes = function axes(xMin, xMax, yMin, yMax, o) {
+    argCount("axes", arguments, 4, "axes(xMin, xMax, yMin, yMax, opts?)");
+    if (!(isNum(xMin) && isNum(xMax) && isNum(yMin) && isNum(yMax))) badNums("axes", ["xMin", "xMax", "yMin", "yMax"], [xMin, xMax, yMin, yMax]);
+    if (xMin >= xMax) failRange("axes", "xMin must be < xMax, got " + xMin + " and " + xMax);
+    if (yMin >= yMax) failRange("axes", "yMin must be < yMax, got " + yMin + " and " + yMax);
+    const [a, sty] = splitOpts("axes", o, AXES_KEYS);
+    const step = (k, span) => {
+      if (a[k] === undefined) return niceStep(span);
+      if (a[k] === false || a[k] === 0 || a[k] === null) return 0;
+      num("axes", k, a[k]); if (a[k] < 0) failRange("axes", "'" + k + "' must be > 0, got " + a[k]);
+      if (span / a[k] > 1000) failRange("axes", "'" + k + "' = " + a[k] + " gives more than 1000 ticks");
+      return a[k];
+    };
+    const xs = step("xStep", xMax - xMin), ys = step("yStep", yMax - yMin);
+    const tk = a.tickSize === undefined ? 0.08 : pos("axes", "tickSize", a.tickSize);
+    const hsz = a.headSize === undefined ? 0.15 : pos("axes", "headSize", a.headSize);
+    const lsz = a.labelSize === undefined ? 8 : pos("axes", "labelSize", a.labelSize);
+    if (a.tickLabels !== undefined && typeof a.tickLabels !== "boolean") fail("axes", "'tickLabels' must be true or false, got " + show(a.tickLabels));
+    for (const k of ["xLabel", "yLabel"]) if (a[k] !== undefined && typeof a[k] !== "string") fail("axes", "'" + k + "' must be a string of Typst markup like '$x$', got " + show(a[k]));
+    let gsty = null;
+    if (a.grid === true) gsty = { stroke: "#dddddd", width: 0.5 };
+    else if (a.grid !== undefined && a.grid !== false && a.grid !== null) {
+      if (typeof a.grid !== "object" || Array.isArray(a.grid)) fail("axes", "'grid' must be true, false or a style object like {stroke: '#ccc', width: 0.4}, got " + show(a.grid));
+      gsty = Object.assign({ stroke: "#dddddd", width: 0.5 }, a.grid);
+      checkStyle("axes", gsty, state.style);
+    }
+    // axes cross at 0 when 0 is in range, otherwise at the nearest end
+    const x0 = API.clamp(0, xMin, xMax), y0 = API.clamp(0, yMin, yMax);
+    const xt = xs ? ticks(xMin, xMax, xs) : [], yt = ys ? ticks(yMin, yMax, ys) : [];
+    return collect(() => {
+      if (gsty) {
+        for (const v of xt) API.line(v, yMin, v, yMax, gsty);
+        for (const v of yt) API.line(xMin, v, xMax, v, gsty);
+      }
+      API.arrow(xMin, y0, xMax, y0, Object.assign({ headSize: hsz }, sty));
+      API.arrow(x0, yMin, x0, yMax, Object.assign({ headSize: hsz }, sty));
+      const tsty = without(sty, ["dash"]);
+      for (const v of xt) {
+        if (Math.abs(v - x0) < xs * 1e-6 || v > xMax - hsz * 1.2) continue;   // skip the crossing and the arrow tip
+        API.line(v, y0 - tk, v, y0 + tk, tsty);
+        if (a.tickLabels) API.label(tickText(v), v, y0 - tk, { anchor: "below", size: lsz, dy: -0.03 });
+      }
+      for (const v of yt) {
+        if (Math.abs(v - y0) < ys * 1e-6 || v > yMax - hsz * 1.2) continue;
+        API.line(x0 - tk, v, x0 + tk, v, tsty);
+        if (a.tickLabels) API.label(tickText(v), x0 - tk, v, { anchor: "left", size: lsz, dx: -0.03 });
+      }
+      if (a.xLabel) API.label(a.xLabel, xMax, y0, { anchor: "west", dx: 0.08 });
+      if (a.yLabel) API.label(a.yLabel, x0, yMax, { anchor: "south", dy: 0.08 });
+    });
+  };
+
+  // placement word for a label pushed away along direction (nx, ny)
+  function placeWord(nx, ny) {
+    const a = ((Math.atan2(ny, nx) * 180 / Math.PI) + 360 + 22.5) % 360;
+    return ["right", "above-right", "above", "above-left", "left", "below-left", "below", "below-right"][Math.floor(a / 45)];
+  }
+  API.dimension = function dimension(p1, p2, text, o) {
+    argCount("dimension", arguments, 3, "dimension(p1, p2, typstMarkup, opts?)");
+    p1 = point("dimension", "p1", p1); p2 = point("dimension", "p2", p2);
+    if (typeof text === "number") text = String(text);
+    if (typeof text !== "string") fail("dimension", "'text' must be a string of Typst markup like '$L$', got " + show(text));
+    const [d, sty] = splitOpts("dimension", o, ["offset", "extension", "gap", "headSize", "headAngle", "labelOpts"]);
+    const off = d.offset === undefined ? 0.4 : num("dimension", "offset", d.offset);
+    const ext = d.extension === undefined ? 0.12 : pos("dimension", "extension", d.extension);
+    const gap = d.gap === undefined ? 0.05 : pos("dimension", "gap", d.gap);
+    const hs = d.headSize === undefined ? 0.12 : pos("dimension", "headSize", d.headSize);
+    const lo = d.labelOpts === undefined ? {} : optsObj("dimension", d.labelOpts);
+    const dx = p2[0] - p1[0], dy = p2[1] - p1[1], l = Math.hypot(dx, dy);
+    if (l < 1e-12) failRange("dimension", "p1 and p2 are the same point");
+    const sg = off < 0 ? -1 : 1, n = [-dy / l * sg, dx / l * sg], k = Math.abs(off);
+    const q1 = [p1[0] + n[0] * k, p1[1] + n[1] * k], q2 = [p2[0] + n[0] * k, p2[1] + n[1] * k];
+    const ahead = { head: "both", headSize: hs };
+    if (d.headAngle !== undefined) ahead.headAngle = d.headAngle;
+    return collect(() => {
+      if (k > gap) {
+        const tsty = without(sty, ["dash"]);
+        API.line(p1[0] + n[0] * gap, p1[1] + n[1] * gap, q1[0] + n[0] * ext, q1[1] + n[1] * ext, tsty);
+        API.line(p2[0] + n[0] * gap, p2[1] + n[1] * gap, q2[0] + n[0] * ext, q2[1] + n[1] * ext, tsty);
+      }
+      API.arrow(q1, q2, Object.assign(ahead, sty));
+      const m = [(q1[0] + q2[0]) / 2 + n[0] * 0.05, (q1[1] + q2[1]) / 2 + n[1] * 0.05];
+      API.label(text, m, Object.assign({ anchor: placeWord(n[0], n[1]) }, lo));
+    });
+  };
+
+  // ---------------------------------------------------------------- function plots
+  function samplesOpt(fn, v) {
+    if (v === undefined) return 200;
+    num(fn, "samples", v);
+    if (v < 2 || v !== Math.floor(v) || v > 100000) failRange(fn, "'samples' must be an integer between 2 and 100000, got " + v);
+    return v;
+  }
+  // Draws the runs of a list of points (null = break); a run of one point is dropped.
+  function drawRuns(fn, runs, sty, closed) {
+    return collect(() => {
+      const ok = runs.filter((r) => r.length >= 2);
+      if (closed && ok.length === 1 && runs.length === 1) API.polygon(ok[0], sty);
+      else for (const r of ok) API.polyline(r, sty);
+    });
+  }
+  API.plot = function plot(f, xMin, xMax, o) {
+    if (typeof f !== "function") fail("plot", "the first argument must be a function like x => Math.sin(x), got " + show(f));
+    argCount("plot", arguments, 3, "plot(fn, xMin, xMax, opts?)");
+    num("plot", "xMin", xMin); num("plot", "xMax", xMax);
+    if (xMin >= xMax) failRange("plot", "xMin must be < xMax, got " + xMin + " and " + xMax);
+    const [p, sty] = splitOpts("plot", o, ["samples", "yMinClip", "yMaxClip"]);
+    const n = samplesOpt("plot", p.samples);
+    const lo = p.yMinClip === undefined ? -Infinity : num("plot", "yMinClip", p.yMinClip);
+    const hi = p.yMaxClip === undefined ? Infinity : num("plot", "yMaxClip", p.yMaxClip);
+    if (lo >= hi) failRange("plot", "yMinClip must be < yMaxClip");
+    const runs = [];
+    let run = [], prev = null;   // prev = last finite sample [x, y] (in or out of the clip band)
+    for (let i = 0; i < n; i++) {
+      const x = xMin + (xMax - xMin) * i / (n - 1), y = f(x);
+      if (y !== null && y !== undefined && typeof y !== "number")
+        fail("plot", "the function must return a number (NaN, ±Infinity, null or undefined leave a gap), got " + show(y) + " at x = " + x);
+      if (y === null || y === undefined || !isFinite(y)) { if (run.length) runs.push(run); run = []; prev = null; continue; }
+      const inside = y >= lo && y <= hi;
+      if (prev) {
+        const pin = prev[1] >= lo && prev[1] <= hi;
+        const edge = (yb) => [prev[0] + (x - prev[0]) * (yb - prev[1]) / (y - prev[1]), yb];
+        if (pin && !inside) { run.push(edge(y > hi ? hi : lo)); runs.push(run); run = []; }
+        else if (!pin && inside) run.push(edge(prev[1] > hi ? hi : lo));
+        // out → out on opposite sides: usually a pole (tan, 1/x), so leave a gap
+      }
+      if (inside) run.push([x, y]);
+      prev = [x, y];
+    }
+    if (run.length) runs.push(run);
+    return drawRuns("plot", runs, sty, false);
+  };
+  API.parametric = function parametric(f, tMin, tMax, o) {
+    if (typeof f !== "function") fail("parametric", "the first argument must be a function like t => [Math.cos(t), Math.sin(t)], got " + show(f));
+    argCount("parametric", arguments, 3, "parametric(fn, tMin, tMax, opts?)");
+    num("parametric", "tMin", tMin); num("parametric", "tMax", tMax);
+    if (tMin === tMax) failRange("parametric", "tMin and tMax are equal (" + tMin + ")");
+    const [p, sty] = splitOpts("parametric", o, ["samples", "closed"]);
+    const n = samplesOpt("parametric", p.samples);
+    if (p.closed !== undefined && typeof p.closed !== "boolean") fail("parametric", "'closed' must be true or false, got " + show(p.closed));
+    const runs = [];
+    let run = [];
+    for (let i = 0; i < n; i++) {
+      const t = tMin + (tMax - tMin) * i / (n - 1), v = f(t);
+      let q = null;
+      if (Array.isArray(v) && v.length === 2) q = v;
+      else if (v && typeof v === "object" && "x" in v && "y" in v) q = [v.x, v.y];
+      else if (v !== null && v !== undefined) fail("parametric", "the function must return a point [x, y], got " + show(v) + " at t = " + t);
+      if (!q || !isNum(q[0]) || !isNum(q[1])) { if (run.length) runs.push(run); run = []; continue; }
+      run.push([q[0], q[1]]);
+    }
+    if (run.length) runs.push(run);
+    return drawRuns("parametric", runs, sty, p.closed === true);
+  };
+
+  // ---------------------------------------------------------------- blocks and relative placement
+  API.box = function box(text, x, y, o) {
+    let p;
+    if (isPointArg(x)) {
+      argCount("box", arguments, 2, "box(typstMarkup, [x, y], opts?)");
+      p = point("box", "corner", x); o = y;
+    } else {
+      argCount("box", arguments, 3, "box(typstMarkup, x, y, opts?) or box(typstMarkup, [x, y], opts?) with (x, y) the bottom-left corner");
+      num("box", "x", x); num("box", "y", y); p = [x, y];
+    }
+    if (typeof text === "number") text = String(text);
+    if (typeof text !== "string") fail("box", "the first argument must be a string of Typst markup, got " + show(text));
+    const [b, sty] = splitOpts("box", o, ["w", "h", "labelOpts"]);
+    const w = b.w === undefined ? 2 : pos("box", "w", b.w), h = b.h === undefined ? 1 : pos("box", "h", b.h);
+    const lo = b.labelOpts === undefined ? {} : optsObj("box", b.labelOpts);
+    const g = API.rect(p[0], p[1], w, h, sty);
+    if (text !== "") API.label(text, g.center, lo);
+    return g;
+  };
+  function placeImpl(fn, side, target, w, h, o) {
+    if (!isShape(target) || !toGeom(target)) fail(fn, "'target' must be a shape returned by rect(), box(), group(), ... got " + show(target));
+    target = toGeom(target);
+    if (w === undefined || isPointArg(w)) { o = w; w = 2; h = 1; }   // place*(target, opts?): box() default size
+    num(fn, "w", w); num(fn, "h", h);
+    o = optsObj(fn, o); checkKeys(fn, o, ["gap", "align"]);
+    const gap = o.gap === undefined ? 0.5 : num(fn, "gap", o.gap);
+    const al = o.align === undefined ? "center" : o.align;
+    if (["center", "start", "end"].indexOf(al) < 0) fail(fn, "'align' must be 'center', 'start' or 'end', got " + show(al));
+    const t = target;
+    if (side === "right" || side === "left") {
+      const x = side === "right" ? t.x1 + gap : t.x0 - gap - w;
+      const y = al === "center" ? t.cy - h / 2 : al === "start" ? t.y0 : t.y1 - h;
+      return [x, y];
+    }
+    const y = side === "above" ? t.y1 + gap : t.y0 - gap - h;
+    const x = al === "center" ? t.cx - w / 2 : al === "start" ? t.x0 : t.x1 - w;
+    return [x, y];
+  }
+  API.placeRightOf = function placeRightOf(t, w, h, o) { return placeImpl("placeRightOf", "right", t, w, h, o); };
+  API.placeLeftOf = function placeLeftOf(t, w, h, o) { return placeImpl("placeLeftOf", "left", t, w, h, o); };
+  API.placeAbove = function placeAbove(t, w, h, o) { return placeImpl("placeAbove", "above", t, w, h, o); };
+  API.placeBelow = function placeBelow(t, w, h, o) { return placeImpl("placeBelow", "below", t, w, h, o); };
 
   // ---------------------------------------------------------------- determinism
   function hashSeed(v) {

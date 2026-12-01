@@ -141,6 +141,23 @@ di ciò che si disegna (etichette comprese).
 | `bezier(x0, y0, c1x, c1y, c2x, c2y, x1, y1, opts?)` | cubica |
 | `path(opts?)` | builder concatenabile: `.moveTo(x, y)`, `.lineTo(x, y)`, `.quadTo(cx, cy, x, y)`, `.curveTo(c1x, c1y, c2x, c2y, x, y)`, `.arc(cx, cy, r, inizio, fine)`, `.close()`; più `moveTo` = più sottopercorsi |
 
+Forme con punti: `line(p1, p2, opts?)`, `rect([x, y], w, h, opts?)`, `circle([cx, cy], r, opts?)`,
+`ellipse([cx, cy], rx, ry, opts?)`, `label(testo, [x, y], opts?)`.
+
+Ogni primitiva (e `group()`) **restituisce la propria geometria**: il riquadro di ciò che ha disegnato,
+nello stesso sistema di coordinate dei suoi argomenti (dentro `translate`/`rotate` resta coerente con le
+chiamate successive), con le ancore come punti `[x, y]`:
+
+```js
+const a = rect(0, 0, 2.5, 1.5);
+a.x, a.y, a.w, a.h, a.x0, a.y0, a.x1, a.y1, a.cx, a.cy
+a.center, a.north, a.south, a.east, a.west, a.ne, a.nw, a.se, a.sw, a.n, a.s, a.e
+```
+
+`a.w` è la larghezza, quindi l'ancora ovest si scrive solo `a.west`. Il builder di `path()` espone le
+stesse proprietà (aggiornate man mano che il percorso cresce). Una forma passata dove serve un punto
+(`arrow(a, b)`) è un errore che suggerisce l'ancora da usare.
+
 ### Stile
 
 Ogni primitiva accetta un oggetto `opts`; `style(opts)` imposta lo stile di default (salvato da `push`/`pop`).
@@ -200,9 +217,44 @@ label(markupTypst, x, y, { anchor, size, color, angle })
   `"base"`, `"mid"`, ...), abbreviazioni (`"n"`, `"se"`, ...) o parole di posizione (`"above"`, `"below-right"`, ...;
   `"above"` = etichetta sopra il punto = ancora `"south"`).
 - `size` in pt (default: dimensione del testo del documento), `color`, `angle` in gradi.
+- `dx`, `dy`: piccolo scostamento in unità (applicato prima delle trasformazioni), da combinare con le
+  parole di posizione: `label("$F$", b.east, { anchor: "west", dx: 0.1 })`.
 - Le trasformazioni spostano l'etichetta ma non la ruotano (si usa `angle`). Le etichette sono sempre
   disegnate sopra la geometria, in entrambi i backend.
 - `$` non bilanciati e parentesi non bilanciate nella matematica sono segnalati alla riga JS.
+
+### API di alto livello
+
+Funzioni composte, scritte solo in `js/shim.js` sopra le primitive (quindi stessa resa al pixel nei due
+backend, stesso determinismo, nessuna ricompilazione del `.wasm`). Pensate soprattutto per il codice
+scritto dalle IA: eliminano l'aritmetica manuale su coordinate, seni e coseni. Restituiscono tutte la
+geometria di ciò che disegnano e accettano le opzioni di stile.
+
+| funzione | note |
+|---|---|
+| `polar(r, gradi, origine?)` | punto a distanza `r` e angolo `gradi` dall'origine (default `[0, 0]`) |
+| `mid(p1, p2, t?)` | punto alla frazione `t` (default 0.5) di `p1 → p2` |
+| `perp(p1, p2, d, t?)` | come `mid`, spostato di `d` lungo la normale **sinistra** di `p1 → p2` |
+| `vadd`, `vsub`, `vmul`, `vlen`, `vnorm`, `vdist` | algebra vettoriale su `[x, y]` |
+| `arrow(x1, y1, x2, y2, opts?)` / `arrow(p1, p2, opts?)` | punta piena orientata da sola; `head`: `"end"` (default), `"start"`, `"both"`, `"none"`; `headSize` (unità, 0.18), `headAngle` (semiapertura in gradi, 25). L'asta si ferma dentro la punta, così un tratto spesso non la supera |
+| `arcArrow(cx, cy, r, inizio, fine, opts?)` | arco con punta nel verso di percorrenza (`fine > inizio` antiorario); stesse opzioni di `arrow` |
+| `axes(xMin, xMax, yMin, yMax, opts?)` | assi con frecce, incrociati in 0 (o all'estremo più vicino); `xStep`/`yStep` (default automatico, `false` = niente tacche), `tickSize`, `tickLabels`, `labelSize`, `grid` (`true` o stile), `xLabel`/`yLabel`, `headSize` |
+| `dimension(p1, p2, testo, opts?)` | quota tecnica: linee di estensione, doppia freccia, etichetta centrata; `offset` (con segno, 0.4), `extension`, `gap`, `headSize`, `headAngle`, `labelOpts` |
+| `plot(f, xMin, xMax, opts?)` | campiona `f` (`samples`, 200); `NaN`, `±Infinity`, `null`, `undefined` lasciano un buco (asintoti di `tan`, `1/x`); `yMinClip`/`yMaxClip` tagliano la curva interpolando il bordo |
+| `parametric(f, tMin, tMax, opts?)` | `f(t)` restituisce `[x, y]`; `samples`, `closed` |
+| `box(testo, x, y, opts?)` / `box(testo, [x, y], opts?)` | rettangolo (angolo in basso a sinistra) con etichetta centrata; `w` (2), `h` (1), `labelOpts`, stile del rettangolo |
+| `placeRightOf(forma, w?, h?, opts?)`, `placeLeftOf`, `placeAbove`, `placeBelow` | angolo in basso a sinistra `[x, y]` per un blocco `w × h` (default 2 × 1) accanto a `forma`; `gap` (0.5), `align`: `"center"`, `"start"`, `"end"` |
+
+```js
+const s = box("Sensore", 0, 0);
+const f = box("Filtro", placeRightOf(s, { gap: 1.5 }));
+arrow(s.east, f.west);
+label("$v(t)$", mid(s.east, f.west), { anchor: "above", dy: 0.05 });
+axes(-1, 6, -2, 2, { tickLabels: true, xLabel: "$x$", yLabel: "$y$" });
+plot((x) => Math.tan(x), -1, 6, { samples: 400, yMinClip: -2, yMaxClip: 2 });
+```
+
+Esempio completo: `tests/visual/alto-livello.typ`.
 
 ### Utilità, dati, determinismo
 
@@ -322,7 +374,7 @@ src/engine.typ          adattatore al plugin, formattazione degli errori
 src/common.typ          conversione di data, stili, etichette
 src/backend-cetz.typ    backend CeTZ
 src/backend-svg.typ     backend SVG
-js/shim.js              API di disegno JS (primitive, stile, trasformazioni, PRNG, etichette)
+js/shim.js              API di disegno JS (primitive, stile, trasformazioni, PRNG, etichette, helper di alto livello)
 plugin/jsdraw.wasm      motore QuickJS-ng compilato (incluso nel pacchetto)
 wasm/                   sorgente Rust del plugin e script di build (WSL)
 examples/               raggiera, grafico di funzione, frattale, figura da dati

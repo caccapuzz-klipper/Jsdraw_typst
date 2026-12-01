@@ -27,6 +27,20 @@ const p = path(opts?);                     // path builder, chainable
 p.moveTo(x, y).lineTo(x, y).quadTo(cx, cy, x, y).curveTo(c1x, c1y, c2x, c2y, x, y).arc(cx, cy, r, startDeg, endDeg).close();
 // several moveTo = several subpaths (use fillRule: "evenodd" for holes)
 ```
+Point forms also work: `line(p1, p2, opts?)`, `rect([x, y], w, h, opts?)`, `circle([cx, cy], r, opts?)`,
+`ellipse([cx, cy], rx, ry, opts?)`, `label(text, [x, y], opts?)`.
+
+## Shapes return their geometry — use it instead of computing coordinates
+Every primitive, `group()` and the helpers below return the **bounding box with anchors** (in the same
+coordinate frame as the call's arguments; for `path()` the builder itself carries them):
+```js
+const a = rect(0, 0, 2.5, 1.5);
+a.x, a.y, a.w, a.h          // bottom-left corner, width, height   (a.x0, a.y0, a.x1, a.y1 = min/max)
+a.center, a.north, a.south, a.east, a.west, a.ne, a.nw, a.se, a.sw   // [x, y] points
+a.n, a.s, a.e               // short aliases (a.w is the WIDTH: write a.west for the west anchor)
+const g = group(() => { rect(0, 0, 1, 1); circle(3, 0.5, 0.5); });   // g = box of everything inside
+```
+A shape is not a point: write `arrow(a.east, b.west)`, never `arrow(a, b)` (that is an error).
 
 ## Style (`opts` of any primitive, or `style(opts)` to set the default)
 | key | value | default |
@@ -65,7 +79,8 @@ Transforms and `style()` are saved by `push()` and restored by `pop()`.
 
 ## Labels (Typst content, rendered by Typst with the document's fonts)
 ```js
-label(typstMarkup, x, y, { anchor?, size?, color?, angle? })
+label(typstMarkup, x, y, { anchor?, size?, color?, angle?, dx?, dy? })
+label(typstMarkup, [x, y], opts?)          // e.g. label("$F$", box1.east, { anchor: "west", dx: 0.1 })
 ```
 - The text is **Typst markup**, not LaTeX and not HTML: math goes between `$...$` using **Typst math syntax**:
   `"$theta_1$"`, `"$x^2 + y^2 = r^2$"`, `"$sqrt(2)/2$"`, `"$(2pi)/3$"`, `"$integral_0^1 f(x) dif x$"`,
@@ -78,7 +93,55 @@ label(typstMarkup, x, y, { anchor?, size?, color?, angle? })
   `"base"`/`"mid"` align on the text baseline.
 - `size` in pt (default: document size), `color` any color above, `angle` in degrees.
 - Transforms move the label position but do not rotate it; use `angle`. Labels are always drawn above the geometry.
-- No padding is added: offset the point yourself (e.g. `label("$x$", x, y + 0.15, { anchor: "south" })`).
+- No padding is added: use `dx`/`dy` (units, added before transforms) with a placement word, e.g.
+  `label("$x$", p, { anchor: "above", dy: 0.1 })`, or `perp()` for a point beside an oblique segment.
+
+## Vectors (points are `[x, y]`)
+```js
+polar(r, deg, origin?)     // [x, y] at angle deg (CCW) and distance r from origin (default [0, 0])
+mid(p1, p2, t?)            // point at fraction t (default 0.5) of p1 → p2
+perp(p1, p2, dist, t?)     // point at fraction t of p1 → p2, moved dist along the LEFT normal
+                           // (left of the direction p1 → p2; negative dist = right side)
+vadd(a, b), vsub(a, b), vmul(v, s), vlen(v), vnorm(v), vdist(a, b)
+```
+
+## High-level helpers (all return geometry; style opts: stroke, width, dash, opacity, …)
+```js
+arrow(x1, y1, x2, y2, opts?)  |  arrow(p1, p2, opts?)
+  // filled head(s) oriented automatically. head: "end" (default) | "start" | "both" | "none",
+  // headSize: 0.18 (units, head length), headAngle: 25 (half-angle, degrees)
+arcArrow(cx, cy, r, startDeg, endDeg, opts?)
+  // arc with a head along the direction of travel: endDeg > startDeg = CCW, endDeg < startDeg = CW.
+  // Angles θ, torques, rotations. Same head/headSize/headAngle options.
+axes(xMin, xMax, yMin, yMax, opts?)
+  // x/y axes with arrows at the positive ends, crossing at 0 (or at the nearest end of the range).
+  // xStep, yStep: tick spacing (default automatic; false = no ticks), tickSize: 0.08,
+  // tickLabels: false (true = numeric labels), labelSize: 8 (pt), grid: false | true | {stroke, width, dash},
+  // xLabel, yLabel: Typst markup at the arrow tips ("$x$", "$t$ (s)"), headSize: 0.15
+dimension(p1, p2, typstMarkup, opts?)
+  // technical dimension line: extension lines, double arrow, centred label.
+  // offset: 0.4 (signed distance on the LEFT of p1 → p2; negative = right), extension: 0.12, gap: 0.05,
+  // headSize: 0.12, labelOpts: { ...label options }
+plot(x => f(x), xMin, xMax, opts?)
+  // samples: 200, yMinClip / yMaxClip: cut the curve outside [yMinClip, yMaxClip].
+  // NaN, ±Infinity, null, undefined → gap (asymptotes of tan(x), 1/x are fine). Use the clip options
+  // whenever f grows without bound, otherwise the figure becomes huge.
+parametric(t => [x(t), y(t)], tMin, tMax, opts?)
+  // samples: 200, closed: false (true + no gaps = closed polygon, can be filled)
+box(typstMarkup, x, y, opts?)  |  box(typstMarkup, [x, y], opts?)
+  // rectangle (x, y = bottom-left) with a centred label. w: 2, h: 1, labelOpts, rect style
+placeRightOf(shape, w?, h?, opts?), placeLeftOf(...), placeAbove(...), placeBelow(...)
+  // bottom-left [x, y] for a new w × h block next to `shape` (w, h default 2 × 1, the box() default).
+  // opts: gap: 0.5, align: "center" | "start" (left/bottom edges aligned) | "end" (right/top edges)
+```
+Block diagram:
+```js
+const a = box("Sensor", 0, 0);
+const b = box("Filter", placeRightOf(a, { gap: 1.5 }));
+const c = box("MCU", placeBelow(b, 2.4, 1, { gap: 1 }), { w: 2.4, fill: "#eef" }); // same w, h in both calls
+arrow(a.east, b.west); arrow(b.south, c.north);
+label("$v(t)$", mid(a.east, b.west), { anchor: "above", dy: 0.05 });
+```
 
 ## Helpers and data
 ```js
@@ -92,6 +155,13 @@ input                              // the Typst `data:` argument (numbers, strin
 ```
 
 ## Rules of thumb
+- **Never add coordinates by hand when an anchor exists**: keep the returned shapes and connect
+  `a.east`, `b.north`, …; place new blocks with `placeRightOf`/`placeBelow`. If a size changes, everything follows.
+- **Never build arrow heads, axes, ticks, curves or dimension lines from `Math.sin/cos/atan2`**: use
+  `arrow`, `arcArrow`, `axes`, `plot`, `parametric`, `dimension`, `polar`.
+- Label sizes are only known to Typst, not to your code: always give a direction (`"above"`, `"below"`,
+  `"left"`, `"right"`, …) plus a small margin (`dx`/`dy` ≈ 0.05–0.15, or `perp(p1, p2, 0.15)` for oblique
+  segments). Never centre a label on a line, a crossing or an arrow tip.
 - Plan the coordinate system first (e.g. data → units with a scale function), then draw axes, then data, then labels.
 - Put shared style in `style({...})` instead of repeating an options object on every primitive: it is faster.
 - Thousands of primitives are fine (above 200 jsdraw switches to a faster SVG backend automatically).
