@@ -7,7 +7,7 @@ L'idea: far scrivere le figure a un'IA in JS, dove è molto più affidabile che 
 la tipografia. [`AI_GUIDE.md`](AI_GUIDE.md) è la specifica da incollare nel prompt.
 
 ````typ
-#import "@local/jsdraw:0.2.0": jsdraw
+#import "@local/jsdraw:0.3.0": jsdraw
 
 #jsdraw(unit: 2cm, ```js
 circle(0, 0, 1, { width: 1 });
@@ -40,12 +40,12 @@ Da PowerShell, nella cartella del progetto:
 powershell -ExecutionPolicy Bypass -File install-local.ps1
 ```
 
-Copia il pacchetto in `%APPDATA%\typst\packages\local\jsdraw\0.2.0` (la cartella dei pacchetti locali di
+Copia il pacchetto in `%APPDATA%\typst\packages\local\jsdraw\0.3.0` (la cartella dei pacchetti locali di
 Typst su Windows; su Linux è `~/.local/share/typst/packages/local`, su macOS
 `~/Library/Application Support/typst/packages/local`). Poi in qualsiasi documento:
 
 ```typ
-#import "@local/jsdraw:0.2.0": jsdraw, jsdraw-show
+#import "@local/jsdraw:0.3.0": jsdraw, jsdraw-show
 ```
 
 Con `-PackagePath <cartella>` lo script installa altrove; in quel caso si compila con

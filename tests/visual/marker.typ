@@ -18,7 +18,7 @@ label("$alpha$ lungo", -1, 0.5);
   let (a, b) = ms.map(m => m.location().position())
   assert.eq(a.x, b.x)
   let v = ms.first().value
-  assert.eq(v.jsdraw, "0.2.0")
+  assert.eq(v.jsdraw, "0.3.0")
   assert.eq(v.src, code.text)
   assert.eq(v.data, (k: 2))
   assert.eq(v.bbox, (0, 0, 2, 1))
