@@ -10,6 +10,7 @@ Checks:
   * typst.toml has the fields Typst Universe requires, and a short description;
   * every relative path used by the .typ files (imports, plugin(), read()) exists in the folder;
   * README.md imports "@preview/<name>:<version>" (not "@local", not another version);
+  * README.md links a tag or commit, not a moving branch (main/master) of the repository;
   * no excluded/development file slipped in (.git, tests, wasm sources, ...);
   * when `typst` is on the PATH: every ```typ example of README.md that imports the package compiles
     against the built folder (`typst compile --package-path dist`).
@@ -105,6 +106,10 @@ def check_folder(out, pkg, errors):
             errors.append(f"README.md imports {m.group(0)}; use \"{spec}\"")
     if spec not in readme:
         errors.append(f'README.md never shows #import "{spec}"')
+    # links to a moving branch: the linked file may no longer match this version (use a tag or commit)
+    for m in re.finditer(r"https://github\.com/[^/\s)]+/[^/\s)]+/(?:blob|tree)/(main|master)/[^\s)]*", readme):
+        errors.append(f"README.md links the default branch ({m.group(0)}); link a tag such as "
+                      f"v{pkg['version']} or a commit instead")
     # relative links in the README do not work on Typst Universe for excluded files
     for link in re.findall(r"\]\(([^)#:]+)\)", readme):
         if not os.path.exists(os.path.join(out, link)):
