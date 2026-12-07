@@ -646,7 +646,7 @@
     // placement words (where the label goes relative to the point)
     above: "south", below: "north", left: "east", right: "west",
     "above-left": "south-east", "above-right": "south-west", "below-left": "north-east", "below-right": "north-west" };
-  const LABEL_KEYS = ["anchor", "size", "color", "angle", "dx", "dy"];
+  const LABEL_KEYS = ["anchor", "size", "color", "angle", "dx", "dy", "opacity"];
   // Catch the most common markup mistakes here, so the error points at the user's JS line
   // (Typst's own eval errors cannot be caught and would point inside jsdraw).
   function checkMarkup(t) {
@@ -680,13 +680,19 @@
     if (!ANCHORS[an]) fail("label", "unknown anchor " + show(an) + "; use one of " + Object.keys(ANCHORS).join(", "));
     let size = null;
     if (o.size !== undefined && o.size !== null) size = pos("label", "size", o.size);
-    const col = o.color === undefined ? null : parseColor("label", "color", o.color);
+    let col = o.color === undefined ? null : parseColor("label", "color", o.color), op = 1;
+    if (o.opacity !== undefined) {
+      num("label", "opacity", o.opacity);
+      if (o.opacity < 0 || o.opacity > 1) fail("label", "'opacity' must be between 0 and 1, got " + o.opacity);
+      op = o.opacity;
+      if (op < 1 && !col) col = [0, 0, 0, 1];   // no color given: the text is black (Typst's default)
+    }
     const angle = o.angle === undefined ? 0 : num("label", "angle", o.angle);
     if (o.dx !== undefined) x += num("label", "dx", o.dx);
     if (o.dy !== undefined) y += num("label", "dy", o.dy);
     if (trackers.length) track(x, y);
     const p = tx(x, y);
-    labels.push([text, R(p[0]), R(p[1]), ANCHORS[an], size, colorHex(col, 1), R(angle)]);
+    labels.push([text, R(p[0]), R(p[1]), ANCHORS[an], size, colorHex(col, op), R(angle)]);
     if (LINES) labelLines.push(srcLine());
   };
 
@@ -790,54 +796,83 @@
     checkStyle(fn, sty, state.style);   // validate now, so errors name the helper
     return [mine, sty];
   }
+  // the helpers' `opacity` also applies to their labels (and to the axes grid)
+  const lop = (sty, o) => (sty.opacity === undefined ? o : Object.assign({ opacity: sty.opacity }, o));
   const without = (o, keys) => { const r = {}; for (const k in o) if (keys.indexOf(k) < 0) r[k] = o[k]; return r; };
-  function headOpts(fn, h) {
+  const HEAD_KEYS = ["head", "headSize", "headAngle", "headLen", "headW"];
+  // Head shape: headSize (length) + headAngle (half-angle, degrees), or headLen (length) + headW
+  // (half-width: how far the head sticks out on each side of the shaft). `dflt` = defaults of the caller.
+  function headOpts(fn, h, dflt) {
     const head = h.head === undefined ? "end" : h.head;
     if (["end", "start", "both", "none"].indexOf(head) < 0) fail(fn, "'head' must be 'end', 'start', 'both' or 'none', got " + show(head));
-    const size = h.headSize === undefined ? 0.18 : pos(fn, "headSize", h.headSize);
-    const ang = h.headAngle === undefined ? 25 : num(fn, "headAngle", h.headAngle);
-    if (ang <= 0 || ang >= 90) failRange(fn, "'headAngle' must be between 0 and 90 degrees, got " + ang);
+    const byLen = h.headLen !== undefined || h.headW !== undefined;
+    if (byLen && (h.headSize !== undefined || h.headAngle !== undefined))
+      fail(fn, "give the head either as headLen/headW or as headSize/headAngle, not both");
+    let size, ang;
+    if (byLen || (dflt && dflt.byLen && h.headSize === undefined && h.headAngle === undefined)) {
+      size = h.headLen === undefined ? (dflt && dflt.headLen) || 0.18 : pos(fn, "headLen", h.headLen);
+      const hw = h.headW === undefined ? (dflt && dflt.headW) || size * Math.tan(25 * Math.PI / 180) : pos(fn, "headW", h.headW);
+      if (size === 0 || hw === 0) failRange(fn, "'headLen' and 'headW' must be > 0");
+      ang = Math.atan2(hw, size) * 180 / Math.PI;
+    } else {
+      size = h.headSize === undefined ? 0.18 : pos(fn, "headSize", h.headSize);
+      ang = h.headAngle === undefined ? 25 : num(fn, "headAngle", h.headAngle);
+      if (ang <= 0 || ang >= 90) failRange(fn, "'headAngle' must be between 0 and 90 degrees, got " + ang);
+    }
     return { start: head === "start" || head === "both", end: head === "end" || head === "both", size, ang };
   }
-  // Style of an arrow head: filled with the stroke paint, no outline.
+  // Style of an arrow head: filled with the stroke paint, no outline (null if there is no stroke).
+  // `translucent`: the shaft must not overlap the head, or the overlap would look darker.
   function headStyle(sty) {
     const st = checkStyle("arrow", sty, state.style);
+    if (!st.stroke) return null;
     const o = { stroke: null, fill: st.stroke, fillOpacity: st.strokeOpacity };
     if (sty.opacity !== undefined) o.opacity = sty.opacity;
-    return st.stroke ? o : null;
+    let alpha = st.opacity * st.strokeOpacity;
+    if (st.stroke[GRAD] === true) { for (const sp of st.stroke.stops) alpha = Math.min(alpha, sp[0][3] * st.opacity * st.strokeOpacity); }
+    else alpha *= st.stroke[3];
+    o.translucent = alpha < 1;
+    return o;
   }
   // Filled triangle with its tip at `tip`, pointing along the unit vector u.
   function drawHead(tip, u, size, ang, hs) {
     const t = Math.tan(ang * Math.PI / 180) * size, bx = tip[0] - u[0] * size, by = tip[1] - u[1] * size;
-    API.polygon([tip, [bx - u[1] * t, by + u[0] * t], [bx + u[1] * t, by - u[0] * t]], hs);
+    const o = without(hs, ["translucent"]);
+    API.polygon([tip, [bx - u[1] * t, by + u[0] * t], [bx + u[1] * t, by - u[0] * t]], o);
   }
 
-  API.arrow = function arrow(x1, y1, x2, y2, o) {
-    let a, b;
+  function arrowImpl(fn, args, dflt) {
+    const [x1, y1, x2, y2] = args;
+    let a, b, o;
     if (isPointArg(x1)) {
-      argCount("arrow", arguments, 2, "arrow(p1, p2, opts?)");
-      a = point("arrow", "p1", x1); b = point("arrow", "p2", y1); o = x2;
+      argCount(fn, args, 2, fn + "(p1, p2, opts?)");
+      a = point(fn, "p1", x1); b = point(fn, "p2", y1); o = x2;
     } else {
-      argCount("arrow", arguments, 4, "arrow(x1, y1, x2, y2, opts?) or arrow(p1, p2, opts?)");
-      if (!(isNum(x1) && isNum(y1) && isNum(x2) && isNum(y2))) badNums("arrow", ["x1", "y1", "x2", "y2"], [x1, y1, x2, y2]);
-      a = [x1, y1]; b = [x2, y2];
+      argCount(fn, args, 4, fn + "(x1, y1, x2, y2, opts?) or " + fn + "(p1, p2, opts?)");
+      if (!(isNum(x1) && isNum(y1) && isNum(x2) && isNum(y2))) badNums(fn, ["x1", "y1", "x2", "y2"], [x1, y1, x2, y2]);
+      a = [x1, y1]; b = [x2, y2]; o = args[4];
     }
-    const [h, sty] = splitOpts("arrow", o, ["head", "headSize", "headAngle"]);
-    const hd = headOpts("arrow", h);
+    const [h, sty] = splitOpts(fn, o, HEAD_KEYS);
+    const hd = headOpts(fn, h, dflt);
     const dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy);
-    if (len < 1e-12) failRange("arrow", "the start and end points are the same: the direction is undefined");
+    if (len < 1e-12) failRange(fn, "the start and end points are the same: the direction is undefined");
     const u = [dx / len, dy / len], nh = (hd.start ? 1 : 0) + (hd.end ? 1 : 0);
     const size = nh ? Math.min(hd.size, len / nh) : 0;      // short arrows get smaller heads
     const hs = nh ? headStyle(sty) : null;
     return collect(() => {
-      // the shaft stops inside the head, so a thick stroke never pokes past the tip
-      const cut = hs ? size * 0.5 : 0;
+      // Opaque: the shaft stops inside the head, so a thick stroke never pokes past the tip.
+      // Translucent: it stops at the head's base, so no area is painted twice (no darker overlap).
+      const cut = hs ? (hs.translucent ? size : size * 0.5) : 0;
       const s0 = hd.start ? [a[0] + u[0] * cut, a[1] + u[1] * cut] : a, s1 = hd.end ? [b[0] - u[0] * cut, b[1] - u[1] * cut] : b;
       API.line(s0[0], s0[1], s1[0], s1[1], sty);
       if (hs && hd.end) drawHead(b, u, size, hd.ang, hs);
       if (hs && hd.start) drawHead(a, [-u[0], -u[1]], size, hd.ang, hs);
     });
-  };
+  }
+  API.arrow = function arrow() { return arrowImpl("arrow", arguments, null); };
+  // Same as arrow(), with the head given as headLen (length) and headW (half-width), the usual
+  // vector-drawing convention: drawVector(p1, p2, { width: 1.5, headLen: 0.25, headW: 0.08, opacity: 0.4 })
+  API.drawVector = function drawVector() { return arrowImpl("drawVector", arguments, { byLen: true, headLen: 0.25, headW: 0.08 }); };
 
   API.arcArrow = function arcArrow(cx, cy, r, start, end, o) {
     argCount("arcArrow", arguments, 5, "arcArrow(cx, cy, r, startDeg, endDeg, opts?)");
@@ -846,8 +881,8 @@
     if (end === start) fail("arcArrow", "startDeg and endDeg are equal (" + start + "): the arc would be empty");
     if (Math.abs(end - start) > 360) fail("arcArrow", "the arc spans more than 360 degrees (" + start + " to " + end + ")");
     if (r === 0) failRange("arcArrow", "'r' must be > 0");
-    const [h, sty] = splitOpts("arcArrow", o, ["head", "headSize", "headAngle"]);
-    const hd = headOpts("arcArrow", h);
+    const [h, sty] = splitOpts("arcArrow", o, HEAD_KEYS);
+    const hd = headOpts("arcArrow", h, null);
     const sg = end > start ? 1 : -1, span = Math.abs(end - start) * Math.PI / 180 * r;   // arc length
     const nh = (hd.start ? 1 : 0) + (hd.end ? 1 : 0);
     const size = nh ? Math.min(hd.size, span / nh, 1.5 * r) : 0;
@@ -860,7 +895,7 @@
       drawHead(tip, [(tip[0] - base[0]) / l, (tip[1] - base[1]) / l], size, hd.ang, hs);
     }
     return collect(() => {
-      const cut = hs ? sweep(size * 0.5) : 0;
+      const cut = hs ? sweep(hs.translucent ? size : size * 0.5) : 0;
       const a0 = start + (hd.start && hs ? sg * cut : 0), a1 = end - (hd.end && hs ? sg * cut : 0);
       if (Math.abs(a1 - a0) > 1e-9) API.arc(cx, cy, r, a0, a1, sty);
       if (hs && hd.end) head(end, sg);
@@ -909,6 +944,7 @@
     // axes cross at 0 when 0 is in range, otherwise at the nearest end
     const x0 = API.clamp(0, xMin, xMax), y0 = API.clamp(0, yMin, yMax);
     const xt = xs ? ticks(xMin, xMax, xs) : [], yt = ys ? ticks(yMin, yMax, ys) : [];
+    if (gsty && gsty.opacity === undefined && sty.opacity !== undefined) gsty.opacity = sty.opacity;
     return collect(() => {
       if (gsty) {
         for (const v of xt) API.line(v, yMin, v, yMax, gsty);
@@ -920,15 +956,15 @@
       for (const v of xt) {
         if (Math.abs(v - x0) < xs * 1e-6 || v > xMax - hsz * 1.2) continue;   // skip the crossing and the arrow tip
         API.line(v, y0 - tk, v, y0 + tk, tsty);
-        if (a.tickLabels) API.label(tickText(v), v, y0 - tk, { anchor: "below", size: lsz, dy: -0.03 });
+        if (a.tickLabels) API.label(tickText(v), v, y0 - tk, lop(sty, { anchor: "below", size: lsz, dy: -0.03 }));
       }
       for (const v of yt) {
         if (Math.abs(v - y0) < ys * 1e-6 || v > yMax - hsz * 1.2) continue;
         API.line(x0 - tk, v, x0 + tk, v, tsty);
-        if (a.tickLabels) API.label(tickText(v), x0 - tk, v, { anchor: "left", size: lsz, dx: -0.03 });
+        if (a.tickLabels) API.label(tickText(v), x0 - tk, v, lop(sty, { anchor: "left", size: lsz, dx: -0.03 }));
       }
-      if (a.xLabel) API.label(a.xLabel, xMax, y0, { anchor: "west", dx: 0.08 });
-      if (a.yLabel) API.label(a.yLabel, x0, yMax, { anchor: "south", dy: 0.08 });
+      if (a.xLabel) API.label(a.xLabel, xMax, y0, lop(sty, { anchor: "west", dx: 0.08 }));
+      if (a.yLabel) API.label(a.yLabel, x0, yMax, lop(sty, { anchor: "south", dy: 0.08 }));
     });
   };
 
@@ -962,7 +998,7 @@
       }
       API.arrow(q1, q2, Object.assign(ahead, sty));
       const m = [(q1[0] + q2[0]) / 2 + n[0] * 0.05, (q1[1] + q2[1]) / 2 + n[1] * 0.05];
-      API.label(text, m, Object.assign({ anchor: placeWord(n[0], n[1]) }, lo));
+      API.label(text, m, Object.assign(lop(sty, { anchor: placeWord(n[0], n[1]) }), lo));
     });
   };
 
@@ -1051,7 +1087,7 @@
     const w = b.w === undefined ? 2 : pos("box", "w", b.w), h = b.h === undefined ? 1 : pos("box", "h", b.h);
     const lo = b.labelOpts === undefined ? {} : optsObj("box", b.labelOpts);
     const g = API.rect(p[0], p[1], w, h, sty);
-    if (text !== "") API.label(text, g.center, lo);
+    if (text !== "") API.label(text, g.center, Object.assign(lop(sty, {}), lo));
     return g;
   };
   function placeImpl(fn, side, target, w, h, o) {

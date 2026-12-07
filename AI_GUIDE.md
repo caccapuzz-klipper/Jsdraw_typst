@@ -79,7 +79,7 @@ Transforms and `style()` are saved by `push()` and restored by `pop()`.
 
 ## Labels (Typst content, rendered by Typst with the document's fonts)
 ```js
-label(typstMarkup, x, y, { anchor?, size?, color?, angle?, dx?, dy? })
+label(typstMarkup, x, y, { anchor?, size?, color?, angle?, dx?, dy?, opacity? })
 label(typstMarkup, [x, y], opts?)          // e.g. label("$F$", box1.east, { anchor: "west", dx: 0.1 })
 ```
 - The text is **Typst markup**, not LaTeX and not HTML: math goes between `$...$` using **Typst math syntax**:
@@ -92,6 +92,7 @@ label(typstMarkup, [x, y], opts?)          // e.g. label("$F$", box1.east, { anc
   or box anchors `"center"` (default), `"north"`, `"south"`, `"east"`, `"west"`, `"north-east"`, …, short `"n"`, `"se"`, …;
   `"base"`/`"mid"` align on the text baseline.
 - `size` in pt (default: document size), `color` any color above, `angle` in degrees.
+- `opacity` 0…1 (with no `color`, the text becomes black at that opacity).
 - Transforms move the label position but do not rotate it; use `angle`. Labels are always drawn above the geometry.
 - No padding is added: use `dx`/`dy` (units, added before transforms) with a placement word, e.g.
   `label("$x$", p, { anchor: "above", dy: 0.1 })`, or `perp()` for a point beside an oblique segment.
@@ -109,10 +110,14 @@ vadd(a, b), vsub(a, b), vmul(v, s), vlen(v), vnorm(v), vdist(a, b)
 ```js
 arrow(x1, y1, x2, y2, opts?)  |  arrow(p1, p2, opts?)
   // filled head(s) oriented automatically. head: "end" (default) | "start" | "both" | "none",
-  // headSize: 0.18 (units, head length), headAngle: 25 (half-angle, degrees)
+  // head shape: headSize: 0.18 (units, head length) + headAngle: 25 (half-angle, degrees),
+  //   OR headLen (units, head length) + headW (units, HALF-width: how far it sticks out on each side)
+drawVector(p1, p2, opts?)  |  drawVector(x1, y1, x2, y2, opts?)
+  // = arrow() with headLen: 0.25, headW: 0.08 by default. Forces, velocities, fields:
+  // drawVector(pO, pZ, { width: 1.5, headLen: 0.25, headW: 0.08, opacity: 0.4 })
 arcArrow(cx, cy, r, startDeg, endDeg, opts?)
   // arc with a head along the direction of travel: endDeg > startDeg = CCW, endDeg < startDeg = CW.
-  // Angles θ, torques, rotations. Same head/headSize/headAngle options.
+  // Angles θ, torques, rotations. Same head options (headSize/headAngle or headLen/headW).
 axes(xMin, xMax, yMin, yMax, opts?)
   // x/y axes with arrows at the positive ends, crossing at 0 (or at the nearest end of the range).
   // xStep, yStep: tick spacing (default automatic; false = no ticks), tickSize: 0.08,
@@ -154,11 +159,20 @@ input                              // the Typst `data:` argument (numbers, strin
                                    // Typst lengths arrive in pt, angles in degrees, colors as "#rrggbb")
 ```
 
+## Opacity
+`opacity` (0…1) works on every primitive and helper and fades the whole object uniformly: an arrow's
+shaft and head (no darker overlap), the label of `box`/`dimension`, the ticks, labels and grid of `axes`.
+`strokeOpacity`/`fillOpacity` fade only the outline/fill; a color with alpha (`"#1f77b480"`) works too.
+
 ## Rules of thumb
 - **Never add coordinates by hand when an anchor exists**: keep the returned shapes and connect
   `a.east`, `b.north`, …; place new blocks with `placeRightOf`/`placeBelow`. If a size changes, everything follows.
 - **Never build arrow heads, axes, ticks, curves or dimension lines from `Math.sin/cos/atan2`**: use
-  `arrow`, `arcArrow`, `axes`, `plot`, `parametric`, `dimension`, `polar`.
+  `arrow`, `drawVector`, `arcArrow`, `axes`, `plot`, `parametric`, `dimension`, `polar`.
+- For secondary, overlapping or background elements (construction lines, vector fields, previous
+  positions) use `opacity: 0.3`–`0.5` instead of hand-made pale colors.
+- Head sizes are in units but stroke widths in pt: with thick strokes (`width` ≥ 3) make `headW`
+  (or `headSize`) larger, or the head will be narrower than the shaft.
 - Label sizes are only known to Typst, not to your code: always give a direction (`"above"`, `"below"`,
   `"left"`, `"right"`, …) plus a small margin (`dx`/`dy` ≈ 0.05–0.15, or `perp(p1, p2, 0.15)` for oblique
   segments). Never centre a label on a line, a crossing or an arrow tip.
