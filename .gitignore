@@ -4,3 +4,4 @@ bench/work/
 examples/*.png
 __pycache__/
 bench/saldatura/*.png
+dist/

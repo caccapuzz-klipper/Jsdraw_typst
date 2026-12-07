@@ -57,7 +57,7 @@
   // `--input jsdraw-marker=0` turns it off
   let marker = if sys.inputs.at("jsdraw-marker", default: "1") == "0" { none } else {
     context metadata((
-      jsdraw: "0.2.0", code: code, src: code-text(code), data: to-js(data), seed: seed,
+      jsdraw: "0.3.0", code: code, src: code-text(code), data: to-js(data), seed: seed,
       max-steps: max-steps, memory-mb: memory-mb, unit-pt: unit.to-absolute().pt(), bbox: fig.bbox,
     ))
   }
