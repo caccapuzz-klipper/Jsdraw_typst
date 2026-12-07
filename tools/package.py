@@ -117,8 +117,14 @@ def compile_examples(pkg, errors):
         return
     readme = open(os.path.join(ROOT, "README.md"), encoding="utf8").read()
     spec = f'@preview/{pkg["name"]}:{pkg["version"]}'
-    blocks = [b for b in re.findall(r"````typ\n(.*?)````", readme, re.S) + re.findall(r"```typ\n(.*?)```", readme, re.S)
-              if spec in b]
+    # fenced ```typ / ````typ blocks: the closing fence has exactly the opening's backticks
+    fences = re.finditer(r"^(`{3,})typ\n(.*?)^\1[ \t]*$", readme, re.S | re.M)
+    blocks = []
+    for m in fences:
+        b = m.group(2)
+        if spec in b: blocks.append(b)
+        elif re.search(r"#(show: )?jsdraw", b):   # snippet without import: add it
+            blocks.append(f'#import "{spec}": *\n' + b)
     with tempfile.TemporaryDirectory() as tmp:
         for i, b in enumerate(blocks):
             src = os.path.join(tmp, f"example{i}.typ")
