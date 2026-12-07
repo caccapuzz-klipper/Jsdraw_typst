@@ -17,14 +17,15 @@ const c = vadd(polar(3.2, ang), polar(0.4, ang + 90));
 group(() => { rotate(ang, c[0], c[1]); rect(c[0] - 0.6, c[1] - 0.4, 1.2, 0.8, { fill: "#e8f1f8", stroke: "#1f4e79" }); });
 circle(c, 0.04, { fill: "black", stroke: null });
 
-const g = arrow(c, vadd(c, [0, -1.6]), { stroke: "#1f77b4", width: 1.4 });
+const g = arrow(c, vadd(c, [0, -1.25]), { stroke: "#1f77b4", width: 1.4 });
 label("$m g$", g.south, { anchor: "below", dy: -0.05 });
 const nEnd = vadd(c, polar(1.4, ang + 90));
 arrow(c, nEnd, { stroke: "#2ca02c", width: 1.4 });
 label("$N$", nEnd, { anchor: "above-left", dx: -0.05 });
 const fEnd = vadd(c, polar(-1.3, ang));
 arrow(c, fEnd, { stroke: "#9467bd", width: 1.4 });
-label("$F_a$", perp(c, fEnd, -0.2, 0.8), { anchor: "below" });
+// perp(..., -0.2): 0.2 to the RIGHT of c → fEnd, i.e. above this arrow; "above" keeps the text off it
+label("$F_a$", perp(c, fEnd, -0.2, 0.8), { anchor: "above" });
 
 dimension(A, B, "$L$", { offset: -0.45 });
 dimension(B, C, "$h$", { offset: -0.45 });
@@ -47,7 +48,7 @@ axes(2, 8, 1, 4, { tickLabels: true, xLabel: "$t$ (s)", yLabel: "$v$" });
 plot((t) => 1 + 3 / (1 + Math.exp(-(t - 5))), 2, 7.6, { stroke: "#1f77b4" });
 ```)
 
-= Schema a blocchi (box, place*, ancore, group)
+= Schema a blocchi (box, `place*`, ancore, group)
 
 #jsdraw(unit: 1cm, ```js
 style({ width: 0.8 });
@@ -76,22 +77,4 @@ arrow(8, -4, 10, -4, { head: "none", dash: "dashed" });
 arcArrow(11.5, -3.5, 0.5, 90, -180, { head: "both", stroke: "#1f77b4" });
 const pa = path({ fill: "#eee" }).moveTo(13, -4).lineTo(14.5, -4).arc(14.5, -3.5, 0.5, -90, 90).lineTo(13, -3).close();
 label("path", pa.north, { anchor: "above", dy: 0.05, size: 8 });
-```)
-
-= Vettori e opacità (drawVector, opacity)
-
-#jsdraw(unit: 1cm, ```js
-// translucent vectors: shaft and head must have the same, uniform transparency (no darker overlap)
-const pO = [0, 0];
-for (let k = 0; k < 6; k++) {
-  const pZ = polar(2.2, 15 + 30 * k);
-  drawVector(pO, pZ, { width: 1.5, headLen: 0.25, headW: 0.08, opacity: 0.4, stroke: "#1f4e79" });
-}
-drawVector([-0.5, -0.8], [2.8, -0.8], { width: 6, stroke: "#d62728", opacity: 0.35 });
-drawVector([-0.5, -1.4], [2.8, -1.4], { width: 6, stroke: "#d62728" });
-arrow([3.6, 0], [6, 1.5], { stroke: "#2ca02c80", width: 4, head: "both" });
-arcArrow(4.8, -0.6, 0.6, 200, -60, { width: 3, opacity: 0.4, headLen: 0.3, headW: 0.15 });
-box("$F$", 6.8, -1.4, { w: 1.2, h: 1, fill: "#fdeedc", opacity: 0.5 });
-dimension([3.6, -1.6], [6, -1.6], "$d$", { opacity: 0.4 });
-label("testo al 40%", [6.8, 0.6], { anchor: "west", opacity: 0.4 });
 ```)
